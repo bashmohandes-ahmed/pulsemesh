@@ -1,0 +1,7 @@
+[
+  "tests/test_ingest.py::test_accepts_valid_event",
+  "tests/test_ingest.py::test_healthz",
+  "tests/test_ingest.py::test_idempotent_retry_stored_once",
+  "tests/test_ingest.py::test_rejects_far_future_timestamp",
+  "tests/test_ingest.py::test_rejects_unknown_kind"
+]
