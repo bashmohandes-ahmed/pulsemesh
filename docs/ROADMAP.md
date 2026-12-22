@@ -2,7 +2,7 @@
 
 Week 1 · Ingest done right
 - Day 1: foundation, schema, validation, tests, CI ✅
-- Day 2: API keys + per-tenant rate limiting
+- Day 2: API keys + per-tenant rate limiting ✅
 - Day 3: durable event log (append-only) + replay
 - Day 4: batching + backpressure
 - Day 5: load test harness, publish first numbers
