@@ -4,7 +4,7 @@
 
 PulseMesh ingests high-volume device/service telemetry, processes it as an event stream, detects anomalies in real time, and serves live dashboards with strict latency SLOs. It is designed the way large-scale engineering organisations (Amazon, Apple, Microsoft) design systems: documented architecture decisions, measurable SLOs, automated testing at every layer, infrastructure as code, and a public build log.
 
-> Status: Day 1 — foundation. See [BUILD_LOG.md](BUILD_LOG.md) for the daily progress and [docs/ROADMAP.md](docs/ROADMAP.md) for what ships next.
+> Status: Day 2 — API keys + per-tenant rate limiting. See [BUILD_LOG.md](BUILD_LOG.md) for the daily progress and [docs/ROADMAP.md](docs/ROADMAP.md) for what ships next.
 
 ## Why this project
 
@@ -54,6 +54,18 @@ infra/             Infrastructure as code (added incrementally)
 .github/workflows/ CI: lint, unit tests, coverage gate
 BUILD_LOG.md       One entry per day — what shipped, what was learned
 ```
+
+## Authentication
+
+With `PULSEMESH_API_KEYS` set (`tenant:key:rate_per_sec:burst`,
+comma-separated), every `/v1` route requires an `X-API-Key` header,
+events must belong to the key's tenant, reads are tenant-scoped,
+and each tenant is rate-limited by a token bucket (429 +
+`Retry-After` when exhausted). Keys are stored only as SHA-256
+hashes. Unset, the service runs in developer mode with auth off —
+`/healthz` reports `auth_enabled` either way. Full guide:
+[docs/authentication.md](docs/authentication.md); rationale:
+[ADR-0002](docs/adr/0002-api-keys-and-rate-limiting.md).
 
 ## Run locally
 
