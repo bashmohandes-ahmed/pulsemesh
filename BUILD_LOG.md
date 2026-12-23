@@ -38,3 +38,40 @@ Learned: the interesting decisions were the failure modes, not the
 happy path — what a misconfigured deployment should do (fail loud,
 report `auth_enabled`), what a 403 should cost (no quota), and what
 timing a rejected key reveals (nothing, if you compare properly).
+
+## Day 3 — 2026-12-23 · Durable append-only event log + replay
+
+- `app/eventlog` package replaces the in-memory sink: length+CRC32
+  framed, versioned JSON records in one append-only file, fsynced
+  before the 202 ack (which now carries the record's monotonic
+  offset). Write/fsync failure rolls back and returns 503 — a 503
+  means "unknown, retry with the same idempotency key", and dedupe
+  resolves it; never a false ack.
+- Crash recovery is mechanical: startup scans frames, rebuilds the
+  dedupe/count/position index (idempotency and reads survive
+  restarts), and truncates the first torn/corrupt frame and
+  everything after it. `/healthz` reports mode, durability, record
+  count and exactly what recovery truncated.
+- Replay API (`GET /v1/events/replay?from_offset=&limit=`,
+  tenant-scoped, `next_offset` cursor) — the consumer contract Week
+  2 stream processing builds on. Count/latest now read from the log.
+- Config: `PULSEMESH_EVENT_LOG` (durable file by default,
+  `memory`/`off` for tests/dev with `durable: false` on /healthz,
+  empty value fails startup), `PULSEMESH_EVENT_LOG_FSYNC`.
+  Importing `app.main` no longer opens the log (lazy module app).
+- Retention/compaction: pure policy (max records/bytes, newest
+  always kept) + atomic rewrite with a checkpoint frame so offsets
+  are never reused; dedupe-horizon warning in the runbook.
+  Operator CLI `python -m app.eventlog` (inspect/verify/replay/
+  compact, read commands never truncate).
+- ADR-0003 (framing vs NDJSON, why not SQLite/Kafka yet,
+  single-writer and fsync-throughput trade-offs stated),
+  docs/event-log.md runbook, `.gitignore` for runtime data.
+
+files: 41 in repo (40 + CI workflow), 134 tests passing
+
+Learned: durability is mostly deciding what failure *means* — what
+a 503 promises (unknown, retry safely), what recovery may keep
+(the valid prefix, never "skip and resync"), and what a default
+must never do silently (fall back to memory). The framing code is
+the easy part; those three contracts are the design.

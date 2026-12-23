@@ -51,6 +51,7 @@ def test_missing_key_is_401_on_all_v1_routes():
     assert client.post("/v1/events", json=event()).status_code == 401
     assert client.get("/v1/events/count").status_code == 401
     assert client.get("/v1/events/latest").status_code == 401
+    assert client.get("/v1/events/replay").status_code == 401
 
 
 def test_invalid_key_is_401():
@@ -72,7 +73,8 @@ def test_valid_key_accepted_with_rate_limit_headers():
     client = make_client()
     r = client.post("/v1/events", json=event(), headers=auth(ACME_KEY))
     assert r.status_code == 202
-    assert r.json() == {"accepted": True, "duplicate": False}
+    # Day 3: the ack carries the durable log offset.
+    assert r.json() == {"accepted": True, "duplicate": False, "offset": 0}
     assert r.headers["X-RateLimit-Limit"] == "1000"
     assert r.headers["X-RateLimit-Remaining"] == "999"
 
@@ -173,6 +175,9 @@ def test_create_app_reads_keys_from_environment(monkeypatch):
     monkeypatch.setenv(
         "PULSEMESH_API_KEYS", f"acme:{ACME_KEY}:100:200"
     )
+    # Pin the log to memory: this test is about env wiring, and the
+    # default durable path would leak state between test runs.
+    monkeypatch.setenv("PULSEMESH_EVENT_LOG", "memory")
     assert load_settings().auth_enabled is True
     client = TestClient(create_app())  # no explicit settings
     assert client.post("/v1/events", json=event()).status_code == 401

@@ -4,7 +4,7 @@
 
 PulseMesh ingests high-volume device/service telemetry, processes it as an event stream, detects anomalies in real time, and serves live dashboards with strict latency SLOs. It is designed the way large-scale engineering organisations (Amazon, Apple, Microsoft) design systems: documented architecture decisions, measurable SLOs, automated testing at every layer, infrastructure as code, and a public build log.
 
-> Status: Day 2 — API keys + per-tenant rate limiting. See [BUILD_LOG.md](BUILD_LOG.md) for the daily progress and [docs/ROADMAP.md](docs/ROADMAP.md) for what ships next.
+> Status: Day 3 — durable append-only event log + replay. See [BUILD_LOG.md](BUILD_LOG.md) for the daily progress and [docs/ROADMAP.md](docs/ROADMAP.md) for what ships next.
 
 ## Why this project
 
@@ -48,7 +48,7 @@ Design principles, borrowed from big-tech engineering practice:
 ## Repository layout
 
 ```
-services/ingest/   Stateless ingest API (validation, auth, rate limiting)
+services/ingest/   Ingest API (validation, auth, rate limiting, durable event log)
 docs/              Architecture decision records (ADRs), roadmap, design docs
 infra/             Infrastructure as code (added incrementally)
 .github/workflows/ CI: lint, unit tests, coverage gate
@@ -67,13 +67,27 @@ hashes. Unset, the service runs in developer mode with auth off —
 [docs/authentication.md](docs/authentication.md); rationale:
 [ADR-0002](docs/adr/0002-api-keys-and-rate-limiting.md).
 
+## Durable event log
+
+Accepted events are appended to a length+CRC-framed, append-only log
+and fsynced before the `202` ack, which carries the record's
+monotonic offset. Idempotency, counts and reads survive restarts —
+startup replays the log, truncates any torn tail left by a crash,
+and rebuilds its indexes. Consumers replay from an offset via
+`GET /v1/events/replay`; operators get an inspect/verify/replay/
+compact CLI (`python -m app.eventlog`). Configured with
+`PULSEMESH_EVENT_LOG` (durable file by default, `memory` for
+tests/dev); `/healthz` reports durability and recovery. Guide:
+[docs/event-log.md](docs/event-log.md); rationale:
+[ADR-0003](docs/adr/0003-durable-append-only-event-log.md).
+
 ## Run locally
 
 ```bash
 cd services/ingest
 python -m pip install -r requirements.txt
 python -m pytest -q          # tests
-uvicorn app.main:app --reload
+uvicorn app.main:app --reload  # durable log at data/pulsemesh-events.log
 ```
 
 ## Author

@@ -2,9 +2,14 @@ import time
 
 from fastapi.testclient import TestClient
 
-from app.main import app
+from app.config import Settings
+from app.main import create_app
 
-client = TestClient(app)
+# Isolated developer-mode app (no auth, in-memory log). The
+# module-level app reads the environment and, since Day 3, opens the
+# durable log at its default path — importing it here would leak
+# state (and files) between test runs.
+client = TestClient(create_app(Settings.disabled()))
 NOW = int(time.time() * 1000)
 
 
