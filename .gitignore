@@ -1,0 +1,9 @@
+# Runtime state: the durable event log is data, not source.
+data/
+*.log
+*.compact-*.tmp
+
+__pycache__/
+.pytest_cache/
+.venv/
+venv/
