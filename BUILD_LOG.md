@@ -75,3 +75,47 @@ a 503 promises (unknown, retry safely), what recovery may keep
 (the valid prefix, never "skip and resync"), and what a default
 must never do silently (fall back to memory). The framing code is
 the easy part; those three contracts are the design.
+
+## Day 4 — 2026-12-24 · Batching + backpressure
+
+- `POST /v1/events/batch`: envelope `{"events": [...]}` bounded by
+  `PULSEMESH_BATCH_MAX_EVENTS` (500) and `PULSEMESH_BATCH_MAX_BYTES`
+  (4 MiB raw body, checked before parsing). A batch is not a
+  transaction — per-item results by index (`accepted`/`duplicate`
+  with offset, `rejected` with stable error code, `error` /
+  `not_attempted` when storage fails mid-batch and processing
+  stops instead of hammering a failing log). Overall 202 if
+  anything stored/deduped, 422 if every item rejected, 503 if
+  storage failed before anything was stored. Validation errors
+  name the field and rule, never echo submitted values.
+- Quota charged per event, atomically: the token bucket learned
+  `acquire(cost=...)`, so a batch pays one token per item
+  all-or-nothing before anything is stored — batching cannot
+  multiply a tenant's allowance, and a batch bigger than the
+  burst gets an honest 429 + `Retry-After` saying "split".
+- Bounded admission gate (`app/backpressure.py`) in front of every
+  write, single or batch: 32 in flight, 64 queued, 250 ms wait
+  (all configurable, validated at startup). Beyond that, immediate
+  503 + `Retry-After` — saturation is detected before quota is
+  spent, and reads stay ungated so operators can still see the
+  service while writes shed load.
+- `/healthz` gains an `ingest` block: configured limits, gate
+  occupancy, lifetime counters (accepted/duplicate/rejected,
+  batches/items, saturated, storage errors). No per-tenant labels;
+  cardinality must not grow with tenant count.
+- Reference client (`app/client.py`): chunking, idempotency keys
+  assigned before the first attempt, capped `Retry-After` waits,
+  retries only `error`/`not_attempted` items, surfaces permanent
+  rejects instead of retrying them forever.
+- ADR-0004 (why not all-or-nothing, 207, unbounded queues, or
+  group-commit yet), docs/batching.md sender/operator guide.
+
+files: 53 in repo (52 + CI workflow), 193 tests passing
+
+Learned: backpressure is a contract about *where the queue
+lives*. The sender already has a buffer; accepting unbounded
+in-process queueing just moves that queue somewhere with worse
+visibility and turns overload into timeouts and retry storms.
+Failing fast with `Retry-After` is not refusing work — it is
+telling the truth about capacity while idempotency keys make the
+retry free.

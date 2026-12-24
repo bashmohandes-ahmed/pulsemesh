@@ -4,7 +4,7 @@
 
 PulseMesh ingests high-volume device/service telemetry, processes it as an event stream, detects anomalies in real time, and serves live dashboards with strict latency SLOs. It is designed the way large-scale engineering organisations (Amazon, Apple, Microsoft) design systems: documented architecture decisions, measurable SLOs, automated testing at every layer, infrastructure as code, and a public build log.
 
-> Status: Day 3 — durable append-only event log + replay. See [BUILD_LOG.md](BUILD_LOG.md) for the daily progress and [docs/ROADMAP.md](docs/ROADMAP.md) for what ships next.
+> Status: Day 4 — batch ingest + backpressure. See [BUILD_LOG.md](BUILD_LOG.md) for the daily progress and [docs/ROADMAP.md](docs/ROADMAP.md) for what ships next.
 
 ## Why this project
 
@@ -48,7 +48,7 @@ Design principles, borrowed from big-tech engineering practice:
 ## Repository layout
 
 ```
-services/ingest/   Ingest API (validation, auth, rate limiting, durable event log)
+services/ingest/   Ingest API (validation, auth, rate limiting, durable event log, batching)
 docs/              Architecture decision records (ADRs), roadmap, design docs
 infra/             Infrastructure as code (added incrementally)
 .github/workflows/ CI: lint, unit tests, coverage gate
@@ -80,6 +80,23 @@ compact CLI (`python -m app.eventlog`). Configured with
 tests/dev); `/healthz` reports durability and recovery. Guide:
 [docs/event-log.md](docs/event-log.md); rationale:
 [ADR-0003](docs/adr/0003-durable-append-only-event-log.md).
+
+## Batching & backpressure
+
+`POST /v1/events/batch` accepts up to 500 events / 4 MiB per
+request (configurable) and answers with **per-item results** —
+`accepted`/`duplicate` with offsets, `rejected` with a stable
+error code, `error`/`not_attempted` when storage fails mid-batch.
+A batch is not a transaction; idempotency keys make retrying any
+subset safe. Quota is charged one token per event,
+all-or-nothing, so batching cannot multiply a tenant's allowance.
+Every write passes a bounded admission gate (32 in flight, 64
+queued, 250 ms wait by default); beyond that the answer is an
+immediate `503` + `Retry-After` instead of unbounded in-process
+queueing. `/healthz` reports limits, occupancy and counters; a
+reference client (`app/client.py`) implements the sender
+contract. Guide: [docs/batching.md](docs/batching.md); rationale:
+[ADR-0004](docs/adr/0004-batching-and-backpressure.md).
 
 ## Run locally
 
