@@ -96,3 +96,34 @@ def test_concurrent_acquires_never_overspend():
         decisions = list(pool.map(lambda _: limiter.acquire(t), range(200)))
 
     assert sum(d.allowed for d in decisions) == 50
+
+
+def test_batch_cost_is_charged_atomically():
+    # Day 4: one token per batch item, all-or-nothing. A batch that
+    # cannot pay in full spends nothing.
+    limiter = RateLimiter(clock=FakeClock())
+    t = tenant(rate=1.0, burst=5)
+    assert limiter.acquire(t, cost=5).allowed
+    denied = limiter.acquire(t, cost=3)
+    assert not denied.allowed
+    assert denied.retry_after == 3.0  # 3 tokens at 1/sec
+
+
+def test_failed_batch_charge_leaves_tokens_for_smaller_batch():
+    clock = FakeClock()
+    limiter = RateLimiter(clock=clock)
+    t = tenant(rate=1.0, burst=5)
+    assert limiter.acquire(t, cost=3).allowed
+    assert not limiter.acquire(t, cost=3).allowed  # only 2 left
+    decision = limiter.acquire(t, cost=2)
+    assert decision.allowed and decision.remaining == 0
+
+
+def test_cost_above_burst_can_never_pass_and_says_so():
+    limiter = RateLimiter(clock=FakeClock())
+    t = tenant(rate=2.0, burst=4)
+    decision = limiter.acquire(t, cost=10)
+    assert not decision.allowed
+    # Even a full bucket is 6 tokens short: retry_after reflects
+    # that, signalling "split the batch", not "wait a moment".
+    assert decision.retry_after == 3.0
