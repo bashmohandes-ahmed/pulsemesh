@@ -46,8 +46,19 @@ class RateLimiter:
         self._lock = threading.Lock()
         self._buckets: dict[str, _Bucket] = {}
 
-    def acquire(self, tenant: Tenant) -> RateDecision:
-        """Try to spend one token for ``tenant``."""
+    def acquire(self, tenant: Tenant, cost: int = 1) -> RateDecision:
+        """Try to spend ``cost`` tokens for ``tenant``, atomically.
+
+        Batch ingest (Day 4) charges one token per event in the
+        batch, all-or-nothing: a batch that cannot pay for every
+        item stores none of them, so a client never has to guess
+        which prefix of its batch the limiter let through. A cost
+        larger than the burst can never be satisfied and is
+        rejected with a retry_after of one full refill period —
+        the honest signal to split the batch (or raise burst).
+        """
+        if cost < 1:
+            raise ValueError(f"cost must be >= 1, got {cost}")
         now = self._clock()
         with self._lock:
             bucket = self._buckets.get(tenant.id)
@@ -67,8 +78,8 @@ class RateLimiter:
             )
             bucket.updated_at = now
 
-            if bucket.tokens >= 1.0:
-                bucket.tokens -= 1.0
+            if bucket.tokens >= cost:
+                bucket.tokens -= cost
                 return RateDecision(
                     allowed=True,
                     limit=tenant.burst,
@@ -79,5 +90,5 @@ class RateLimiter:
                 allowed=False,
                 limit=tenant.burst,
                 remaining=0,
-                retry_after=(1.0 - bucket.tokens) / tenant.rate_per_sec,
+                retry_after=(cost - bucket.tokens) / tenant.rate_per_sec,
             )

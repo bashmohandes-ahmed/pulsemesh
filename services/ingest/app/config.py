@@ -28,6 +28,18 @@ tests and local development; /healthz then reports
 ``event_log.durable: false`` out loud. FSYNC=false trades the
 no-acknowledged-loss guarantee for throughput and exists for load
 testing (Day 5), not production.
+
+Batching and backpressure (Day 4, ADR-0004) are configured with:
+
+    PULSEMESH_BATCH_MAX_EVENTS=500        # items per batch request
+    PULSEMESH_BATCH_MAX_BYTES=4194304     # raw request body ceiling
+    PULSEMESH_INGEST_MAX_INFLIGHT=32      # concurrent writes admitted
+    PULSEMESH_INGEST_MAX_QUEUE=64         # writes allowed to wait
+    PULSEMESH_INGEST_QUEUE_WAIT_MS=250    # how long a queued write waits
+
+The defaults bound one process to work it can actually fsync;
+raising them without load numbers (Day 5) trades explicit 503s for
+invisible queueing, which is the failure ADR-0004 exists to avoid.
 """
 from __future__ import annotations
 
@@ -41,6 +53,20 @@ from app.tenants import Tenant
 ENV_API_KEYS = "PULSEMESH_API_KEYS"
 ENV_EVENT_LOG = "PULSEMESH_EVENT_LOG"
 ENV_EVENT_LOG_FSYNC = "PULSEMESH_EVENT_LOG_FSYNC"
+ENV_BATCH_MAX_EVENTS = "PULSEMESH_BATCH_MAX_EVENTS"
+ENV_BATCH_MAX_BYTES = "PULSEMESH_BATCH_MAX_BYTES"
+ENV_INGEST_MAX_INFLIGHT = "PULSEMESH_INGEST_MAX_INFLIGHT"
+ENV_INGEST_MAX_QUEUE = "PULSEMESH_INGEST_MAX_QUEUE"
+ENV_INGEST_QUEUE_WAIT_MS = "PULSEMESH_INGEST_QUEUE_WAIT_MS"
+
+# Defaults and the ranges validation accepts. The ceilings exist so
+# a typo (an extra zero) fails startup instead of silently removing
+# the bound the setting was supposed to provide.
+DEFAULT_BATCH_MAX_EVENTS = 500
+DEFAULT_BATCH_MAX_BYTES = 4 * 1024 * 1024
+DEFAULT_INGEST_MAX_INFLIGHT = 32
+DEFAULT_INGEST_MAX_QUEUE = 64
+DEFAULT_INGEST_QUEUE_WAIT_MS = 250
 
 DEFAULT_EVENT_LOG_PATH = "data/pulsemesh-events.log"
 _MEMORY_VALUES = {"memory", "off", "none"}
@@ -75,6 +101,11 @@ class Settings:
     # (the deployment path) defaults to a durable file instead.
     event_log_path: str | None = None
     event_log_fsync: bool = True
+    batch_max_events: int = DEFAULT_BATCH_MAX_EVENTS
+    batch_max_bytes: int = DEFAULT_BATCH_MAX_BYTES
+    ingest_max_inflight: int = DEFAULT_INGEST_MAX_INFLIGHT
+    ingest_max_queue: int = DEFAULT_INGEST_MAX_QUEUE
+    ingest_queue_wait_ms: int = DEFAULT_INGEST_QUEUE_WAIT_MS
 
     def __post_init__(self) -> None:
         # These two must agree: auth on with no keys would lock out
@@ -85,6 +116,18 @@ class Settings:
                 "auth_enabled must be True exactly when API keys are "
                 "configured"
             )
+        # Validate here, not only in load_settings, so tests and
+        # embedders constructing Settings directly get the same
+        # fail-loud behaviour as a misconfigured deployment.
+        _check_range("batch_max_events", self.batch_max_events, 1, 10_000)
+        _check_range(
+            "batch_max_bytes", self.batch_max_bytes, 1024, 64 * 1024 * 1024
+        )
+        _check_range("ingest_max_inflight", self.ingest_max_inflight, 1, 1024)
+        _check_range("ingest_max_queue", self.ingest_max_queue, 0, 100_000)
+        _check_range(
+            "ingest_queue_wait_ms", self.ingest_queue_wait_ms, 0, 60_000
+        )
 
     @classmethod
     def disabled(cls) -> "Settings":
@@ -98,6 +141,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         env = os.environ
     event_log_path = _parse_event_log_path(env)
     event_log_fsync = _parse_event_log_fsync(env)
+    limits = _parse_limits(env)
     raw = env.get(ENV_API_KEYS, "").strip()
     if not raw:
         return Settings(
@@ -105,13 +149,59 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
             auth_enabled=False,
             event_log_path=event_log_path,
             event_log_fsync=event_log_fsync,
+            **limits,
         )
     return Settings(
         entries=tuple(_parse_entries(raw)),
         auth_enabled=True,
         event_log_path=event_log_path,
         event_log_fsync=event_log_fsync,
+        **limits,
     )
+
+
+def _check_range(name: str, value: int, low: int, high: int) -> None:
+    if not low <= value <= high:
+        raise ValueError(f"{name} must be {low}..{high}, got {value}")
+
+
+def _parse_limits(env: Mapping[str, str]) -> dict[str, int]:
+    """Batch/backpressure limits from the environment.
+
+    Each variable is an integer in a documented range; anything
+    else (floats, words, empty) fails startup naming the variable,
+    the same fail-loud rule as the API-key parser.
+    """
+    specs = (
+        (ENV_BATCH_MAX_EVENTS, "batch_max_events",
+         DEFAULT_BATCH_MAX_EVENTS, 1, 10_000),
+        (ENV_BATCH_MAX_BYTES, "batch_max_bytes",
+         DEFAULT_BATCH_MAX_BYTES, 1024, 64 * 1024 * 1024),
+        (ENV_INGEST_MAX_INFLIGHT, "ingest_max_inflight",
+         DEFAULT_INGEST_MAX_INFLIGHT, 1, 1024),
+        (ENV_INGEST_MAX_QUEUE, "ingest_max_queue",
+         DEFAULT_INGEST_MAX_QUEUE, 0, 100_000),
+        (ENV_INGEST_QUEUE_WAIT_MS, "ingest_queue_wait_ms",
+         DEFAULT_INGEST_QUEUE_WAIT_MS, 0, 60_000),
+    )
+    limits: dict[str, int] = {}
+    for env_name, field, default, low, high in specs:
+        raw = env.get(env_name, "").strip()
+        if not raw:
+            limits[field] = default
+            continue
+        try:
+            value = int(raw, 10)
+        except ValueError:
+            raise ValueError(
+                f"{env_name}={raw!r} is not an integer"
+            ) from None
+        if not low <= value <= high:
+            raise ValueError(
+                f"{env_name} must be {low}..{high}, got {value}"
+            )
+        limits[field] = value
+    return limits
 
 
 def _parse_event_log_path(env: Mapping[str, str]) -> str | None:
