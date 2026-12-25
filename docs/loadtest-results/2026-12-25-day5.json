@@ -1,0 +1,243 @@
+{
+  "date": "2026-12-25",
+  "day": 5,
+  "note": "Single run per scenario on a shared VM (4 vCPU visible); driver and server share one process (in-process ASGI), so these are floors for this code path, not production capacity. See docs/load-testing.md.",
+  "runs": [
+    {
+      "scenario": {
+        "name": "single-events-c1",
+        "requests": 500,
+        "concurrency": 1,
+        "batch_size": 1,
+        "warmup_requests": 50,
+        "tenant_id": "loadtest",
+        "devices": 64,
+        "timeout_seconds": 10.0
+      },
+      "target": "in-process (ASGI, no socket)",
+      "log_mode": "durable file, fsync before ack",
+      "started_at": "2026-12-25T10:45:27.138650+00:00",
+      "duration_seconds": 0.5112,
+      "warmup_sent": 50,
+      "requests": 500,
+      "events_offered": 500,
+      "events_accepted": 500,
+      "errors": 0,
+      "error_rate": 0.0,
+      "status_counts": {
+        "202": 500
+      },
+      "requests_per_second": 978.0,
+      "events_per_second": 978.0,
+      "latency_ms": {
+        "count": 500,
+        "min_ms": 0.759,
+        "mean_ms": 1.002,
+        "stdev_ms": 1.022,
+        "p50_ms": 0.871,
+        "p90_ms": 1.197,
+        "p95_ms": 1.317,
+        "p99_ms": 1.842,
+        "p999_ms": 14.318,
+        "max_ms": 22.933,
+        "histogram": {
+          "<=1": 360,
+          "<=2": 138,
+          "<=5": 0,
+          "<=10": 1,
+          "<=20": 0,
+          "<=50": 1,
+          "<=100": 0,
+          "<=200": 0,
+          "<=500": 0,
+          "<=1000": 0,
+          ">1000": 0
+        }
+      },
+      "environment": {
+        "python": "3.12.3",
+        "platform": "Linux-7.0.0-58-generic-x86_64-with-glibc2.39",
+        "machine": "x86_64",
+        "processor_count": 4,
+        "driver": "closed-loop, in-process unless target is a URL"
+      }
+    },
+    {
+      "scenario": {
+        "name": "single-events",
+        "requests": 2000,
+        "concurrency": 16,
+        "batch_size": 1,
+        "warmup_requests": 100,
+        "tenant_id": "loadtest",
+        "devices": 64,
+        "timeout_seconds": 10.0
+      },
+      "target": "in-process (ASGI, no socket)",
+      "log_mode": "durable file, fsync before ack",
+      "started_at": "2026-12-25T10:45:04.250611+00:00",
+      "duration_seconds": 2.3516,
+      "warmup_sent": 100,
+      "requests": 2000,
+      "events_offered": 2000,
+      "events_accepted": 2000,
+      "errors": 0,
+      "error_rate": 0.0,
+      "status_counts": {
+        "202": 2000
+      },
+      "requests_per_second": 850.5,
+      "events_per_second": 850.5,
+      "latency_ms": {
+        "count": 2000,
+        "min_ms": 2.973,
+        "mean_ms": 18.733,
+        "stdev_ms": 4.149,
+        "p50_ms": 18.446,
+        "p90_ms": 23.69,
+        "p95_ms": 25.827,
+        "p99_ms": 30.444,
+        "p999_ms": 38.374,
+        "max_ms": 41.767,
+        "histogram": {
+          "<=1": 0,
+          "<=2": 0,
+          "<=5": 1,
+          "<=10": 22,
+          "<=20": 1291,
+          "<=50": 686,
+          "<=100": 0,
+          "<=200": 0,
+          "<=500": 0,
+          "<=1000": 0,
+          ">1000": 0
+        }
+      },
+      "environment": {
+        "python": "3.12.3",
+        "platform": "Linux-7.0.0-58-generic-x86_64-with-glibc2.39",
+        "machine": "x86_64",
+        "processor_count": 4,
+        "driver": "closed-loop, in-process unless target is a URL"
+      }
+    },
+    {
+      "scenario": {
+        "name": "batch-100",
+        "requests": 200,
+        "concurrency": 8,
+        "batch_size": 100,
+        "warmup_requests": 10,
+        "tenant_id": "loadtest",
+        "devices": 256,
+        "timeout_seconds": 10.0
+      },
+      "target": "in-process (ASGI, no socket)",
+      "log_mode": "durable file, fsync before ack",
+      "started_at": "2026-12-25T10:45:07.312069+00:00",
+      "duration_seconds": 1.496,
+      "warmup_sent": 10,
+      "requests": 200,
+      "events_offered": 20000,
+      "events_accepted": 20000,
+      "errors": 0,
+      "error_rate": 0.0,
+      "status_counts": {
+        "202": 200
+      },
+      "requests_per_second": 133.69,
+      "events_per_second": 13368.98,
+      "latency_ms": {
+        "count": 200,
+        "min_ms": 36.058,
+        "mean_ms": 59.142,
+        "stdev_ms": 7.867,
+        "p50_ms": 58.288,
+        "p90_ms": 70.52,
+        "p95_ms": 73.689,
+        "p99_ms": 80.014,
+        "p999_ms": 89.055,
+        "max_ms": 91.046,
+        "histogram": {
+          "<=1": 0,
+          "<=2": 0,
+          "<=5": 0,
+          "<=10": 0,
+          "<=20": 0,
+          "<=50": 18,
+          "<=100": 182,
+          "<=200": 0,
+          "<=500": 0,
+          "<=1000": 0,
+          ">1000": 0
+        }
+      },
+      "environment": {
+        "python": "3.12.3",
+        "platform": "Linux-7.0.0-58-generic-x86_64-with-glibc2.39",
+        "machine": "x86_64",
+        "processor_count": 4,
+        "driver": "closed-loop, in-process unless target is a URL"
+      }
+    },
+    {
+      "scenario": {
+        "name": "single-events",
+        "requests": 2000,
+        "concurrency": 16,
+        "batch_size": 1,
+        "warmup_requests": 100,
+        "tenant_id": "loadtest",
+        "devices": 64,
+        "timeout_seconds": 10.0
+      },
+      "target": "in-process (ASGI, no socket)",
+      "log_mode": "memory (not durable)",
+      "started_at": "2026-12-25T10:45:09.554054+00:00",
+      "duration_seconds": 2.1412,
+      "warmup_sent": 100,
+      "requests": 2000,
+      "events_offered": 2000,
+      "events_accepted": 2000,
+      "errors": 0,
+      "error_rate": 0.0,
+      "status_counts": {
+        "202": 2000
+      },
+      "requests_per_second": 934.06,
+      "events_per_second": 934.06,
+      "latency_ms": {
+        "count": 2000,
+        "min_ms": 1.343,
+        "mean_ms": 17.062,
+        "stdev_ms": 5.176,
+        "p50_ms": 16.406,
+        "p90_ms": 21.044,
+        "p95_ms": 23.526,
+        "p99_ms": 46.768,
+        "p999_ms": 50.143,
+        "max_ms": 53.56,
+        "histogram": {
+          "<=1": 0,
+          "<=2": 2,
+          "<=5": 6,
+          "<=10": 42,
+          "<=20": 1662,
+          "<=50": 284,
+          "<=100": 4,
+          "<=200": 0,
+          "<=500": 0,
+          "<=1000": 0,
+          ">1000": 0
+        }
+      },
+      "environment": {
+        "python": "3.12.3",
+        "platform": "Linux-7.0.0-58-generic-x86_64-with-glibc2.39",
+        "machine": "x86_64",
+        "processor_count": 4,
+        "driver": "closed-loop, in-process unless target is a URL"
+      }
+    }
+  ]
+}
