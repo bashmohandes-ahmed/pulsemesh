@@ -119,3 +119,35 @@ visibility and turns overload into timeouts and retry storms.
 Failing fast with `Retry-After` is not refusing work — it is
 telling the truth about capacity while idempotency keys make the
 retry free.
+
+## Day 5 — 2026-12-25 · Load-test harness + first numbers
+
+- `tools/loadtest/` package: scenarios as JSON data (single-events,
+  batch-100), closed-loop runner driving the real FastAPI app
+  in-process (ASGI) or a running server via `--base-url`, warmup
+  sent but never measured, idempotency keys unique per run so
+  traffic never dedupes against itself, accepted counts taken from
+  the service's own responses. Stats module (percentiles by linear
+  interpolation from raw samples, fixed-bucket histogram), report
+  module (JSON + Markdown from one dict, error-rate/p99 budgets as
+  CI exit codes), CLI with durable/memory log modes.
+- First measured numbers, single run per scenario on a shared VM
+  (4 vCPU), in-process — a baseline, not a capacity claim
+  (docs/loadtest-results/2026-12-25-day5.{md,json}): single events
+  durable+fsync 978/s at concurrency 1 (p50 0.87 ms), 850/s at
+  concurrency 16 (p99 30.44 ms), 934/s in-memory at concurrency 16;
+  batch-100 durable 13,369 events/s (p99 80.01 ms/request). Zero
+  errors in all four runs.
+- ADR-0005 (closed vs open loop, coordinated omission stated,
+  why not k6/Locust yet), docs/load-testing.md with method, the
+  numbers, and what they do not prove.
+
+files: 73 in repo (72 + CI workflow), 217 tests passing
+
+Learned: concurrency past saturation buys latency, not throughput —
+16 workers were *slower* than 1 for single events (850 vs 978/s)
+while mean latency grew 1.0 → 18.7 ms, because the single-writer
+log serialises and the extra workers only queue. Batching is the
+real lever (~15.7× events/s). Publishing the caveats next to the
+numbers (shared VM, in-process driver, one run) is part of the
+measurement, not modesty.

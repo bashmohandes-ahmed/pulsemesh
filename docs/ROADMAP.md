@@ -5,7 +5,7 @@ Week 1 · Ingest done right
 - Day 2: API keys + per-tenant rate limiting ✅
 - Day 3: durable event log (append-only) + replay ✅
 - Day 4: batching + backpressure ✅
-- Day 5: load test harness, publish first numbers
+- Day 5: load test harness, publish first numbers ✅
 - Day 6: structured logging + request tracing IDs
 - Day 7: Week 1 postmortem + demo
 

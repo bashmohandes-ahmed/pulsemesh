@@ -4,7 +4,7 @@
 
 PulseMesh ingests high-volume device/service telemetry, processes it as an event stream, detects anomalies in real time, and serves live dashboards with strict latency SLOs. It is designed the way large-scale engineering organisations (Amazon, Apple, Microsoft) design systems: documented architecture decisions, measurable SLOs, automated testing at every layer, infrastructure as code, and a public build log.
 
-> Status: Day 4 — batch ingest + backpressure. See [BUILD_LOG.md](BUILD_LOG.md) for the daily progress and [docs/ROADMAP.md](docs/ROADMAP.md) for what ships next.
+> Status: Day 5 — load-test harness, first published numbers. See [BUILD_LOG.md](BUILD_LOG.md) for the daily progress and [docs/ROADMAP.md](docs/ROADMAP.md) for what ships next.
 
 ## Why this project
 
@@ -97,6 +97,19 @@ queueing. `/healthz` reports limits, occupancy and counters; a
 reference client (`app/client.py`) implements the sender
 contract. Guide: [docs/batching.md](docs/batching.md); rationale:
 [ADR-0004](docs/adr/0004-batching-and-backpressure.md).
+
+## Load testing
+
+A closed-loop harness (`services/ingest/tools/loadtest/`) drives the
+real app with single and batched events; scenarios are JSON, warmup
+is unmeasured, and every published result is a JSON record with its
+environment and log mode. First numbers (2026-12-25, single run per
+scenario, shared VM, in-process — a baseline, not a capacity claim):
+single events 978/s at concurrency 1 and 850/s at concurrency 16
+(durable log, fsync before ack, p99 30 ms), batch-100 13,369
+events/s — batching is worth ~15.7× here. Method, limits and raw
+results: [docs/load-testing.md](docs/load-testing.md);
+rationale: [ADR-0005](docs/adr/0005-load-test-harness.md).
 
 ## Run locally
 
