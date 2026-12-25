@@ -1,0 +1,1 @@
+{"batch_size":100,"concurrency":8,"devices":256,"name":"batch-100","requests":200,"tenant_id":"loadtest","timeout_seconds":10.0,"warmup_requests":10}
