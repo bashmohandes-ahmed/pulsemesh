@@ -351,7 +351,15 @@ def create_app(
         if outcome.errors:
             metrics.record_storage_error()
         status = http_status_for(outcome)
-        headers = dict(quota_response.headers)
+        # quota_response is an empty Response used only as a header
+        # carrier; it carries content-length: 0, which must not leak
+        # into the JSON response or real HTTP framing truncates the
+        # summary body (found by Shivam Gupta, issue #2).
+        headers = {
+            name: value
+            for name, value in quota_response.headers.items()
+            if name.lower() not in ("content-length", "content-type")
+        }
         if status == 503:
             headers["Retry-After"] = "1"
         body = {

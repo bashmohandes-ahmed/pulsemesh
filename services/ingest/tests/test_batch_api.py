@@ -259,3 +259,53 @@ def test_healthz_reports_limits_and_counters():
     assert ingest["batch_items_total"] == 2
     assert ingest["events_accepted_total"] == 3
     assert ingest["inflight"] == 0 and ingest["queued"] == 0
+
+
+def test_batch_response_content_length_matches_body_at_asgi_level():
+    """Regression (issue #2, found by Shivam Gupta): quota headers were
+    copied from an empty Response, leaking content-length: 0 into the
+    202 JSON response; real HTTP framing then dropped the summary.
+    TestClient does not enforce framing, so assert on raw ASGI."""
+    import asyncio
+    import json as jsonlib
+
+    app = create_app(Settings(entries=(), auth_enabled=False))
+    payload = jsonlib.dumps({"events": [event()]}).encode()
+    scope = {
+        "type": "http", "asgi": {"version": "3.0"},
+        "http_version": "1.1", "method": "POST", "scheme": "http",
+        "path": "/v1/events/batch", "raw_path": b"/v1/events/batch",
+        "query_string": b"", "root_path": "",
+        "headers": [
+            (b"host", b"test"),
+            (b"content-type", b"application/json"),
+            (b"content-length", str(len(payload)).encode()),
+        ],
+        "client": ("test", 1234), "server": ("test", 80),
+    }
+    messages = []
+    sent = False
+
+    async def receive():
+        nonlocal sent
+        if not sent:
+            sent = True
+            return {"type": "http.request", "body": payload,
+                    "more_body": False}
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        messages.append(message)
+
+    asyncio.run(app(scope, receive, send))
+    start = next(m for m in messages
+                 if m["type"] == "http.response.start")
+    body = b"".join(
+        m.get("body", b"") for m in messages
+        if m["type"] == "http.response.body"
+    )
+    assert start["status"] == 202
+    headers = {k.decode().lower(): v.decode()
+               for k, v in start["headers"]}
+    assert int(headers["content-length"]) == len(body) > 0
+    assert jsonlib.loads(body)["summary"]["accepted"] == 1
