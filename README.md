@@ -4,7 +4,7 @@
 
 PulseMesh ingests high-volume device/service telemetry, processes it as an event stream, detects anomalies in real time, and serves live dashboards with strict latency SLOs. It is designed the way large-scale engineering organisations (Amazon, Apple, Microsoft) design systems: documented architecture decisions, measurable SLOs, automated testing at every layer, infrastructure as code, and a public build log.
 
-> Status: Day 5 — load-test harness, first published numbers. See [BUILD_LOG.md](BUILD_LOG.md) for the daily progress and [docs/ROADMAP.md](docs/ROADMAP.md) for what ships next.
+> Status: Day 6 — structured logging + request tracing IDs. See [BUILD_LOG.md](BUILD_LOG.md) for the daily progress and [docs/ROADMAP.md](docs/ROADMAP.md) for what ships next.
 
 ## Why this project
 
@@ -110,6 +110,18 @@ single events 978/s at concurrency 1 and 850/s at concurrency 16
 events/s — batching is worth ~15.7× here. Method, limits and raw
 results: [docs/load-testing.md](docs/load-testing.md);
 rationale: [ADR-0005](docs/adr/0005-load-test-harness.md).
+
+## Observability
+
+Every request gets a request id and a W3C trace context
+(`X-Request-ID` / `traceparent`, validated and replaced when
+malformed, echoed on every response and in error bodies), and one
+structured JSON access-log line records route template, status,
+duration, outcome and the authenticated tenant — never headers,
+query strings, payloads or API keys, with redaction enforced in
+the logging pipeline itself. Guide:
+[docs/observability.md](docs/observability.md); rationale:
+[ADR-0006](docs/adr/0006-structured-logging-and-tracing.md).
 
 ## Run locally
 

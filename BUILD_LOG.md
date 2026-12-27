@@ -151,3 +151,48 @@ log serialises and the extra workers only queue. Batching is the
 real lever (~15.7× events/s). Publishing the caveats next to the
 numbers (shared VM, in-process driver, one run) is part of the
 measurement, not modesty.
+
+## Day 6 — 2026-12-27 · Structured logging + request tracing IDs
+
+- `app/observability` package (stdlib only): request context with
+  strict validation — inbound `X-Request-ID` (8–128 chars,
+  log-safe alphabet) and W3C `traceparent` are honoured when
+  well-formed and *replaced*, never echoed, when malformed, because
+  both are attacker-controlled strings that land in log files.
+  Valid traces continue under a fresh child span; the sampled flag
+  propagates.
+- Pure-ASGI middleware (outermost): binds the context, stamps
+  `X-Request-ID` + `traceparent` on every response, emits exactly
+  one JSON access-log line per request (method, route template —
+  never raw path — status, `duration_ms`, outcome, authenticated
+  tenant only), and turns unhandled exceptions into a logged 500
+  with a generic body. Error bodies keep the existing
+  `{"detail": ...}` shape and gain a sibling `request_id`;
+  validation errors no longer echo submitted input.
+- JSON log formatter (text format for local terminals) with a
+  documented field contract, and redaction enforced in the
+  pipeline: secret-named fields recursively, `pm_live_...` /
+  `Bearer ...` shapes in free text and exception messages. API
+  keys, headers, query strings and event payloads are never
+  logged — by construction, and by test.
+- Config: `PULSEMESH_LOG_LEVEL` / `PULSEMESH_LOG_FORMAT` /
+  `PULSEMESH_SERVICE_NAME`, validated fail-loud at startup like
+  every other setting; one `service_started` line states the
+  posture. Reference client propagates ids (fresh request id and
+  child span per attempt, one trace per `send_events`, server ids
+  collected on the report) and rejects malformed caller ids at
+  construction.
+- ADR-0006 (why JSON, request id vs trace id, no sampling yet,
+  what is never logged), docs/observability.md field contract
+  with a real captured access line.
+
+files: 88 in repo (excluding .venv, caches and the runtime event
+log), 333 tests passing
+
+Learned: the access log is a security surface, not just a
+diagnostic one. Every field decision — route template not raw
+path, tenant from the key not the payload, redaction in the
+formatter not at call sites — was about what an attacker or a
+careless future call site could put into a file that gets shipped
+to a log platform and pasted into tickets. Correlation is the
+feature; not leaking is the design.
