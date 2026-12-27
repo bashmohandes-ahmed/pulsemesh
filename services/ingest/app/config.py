@@ -40,6 +40,16 @@ Batching and backpressure (Day 4, ADR-0004) are configured with:
 The defaults bound one process to work it can actually fsync;
 raising them without load numbers (Day 5) trades explicit 503s for
 invisible queueing, which is the failure ADR-0004 exists to avoid.
+
+Logging (Day 6, ADR-0006) is configured with:
+
+    PULSEMESH_LOG_LEVEL=INFO        # DEBUG/INFO/WARNING/ERROR/CRITICAL
+    PULSEMESH_LOG_FORMAT=json       # json (production) or text (local)
+    PULSEMESH_SERVICE_NAME=ingest   # stamped on every log line
+
+JSON is the default because log lines are filtered by machines
+before they are read by humans; text exists for a terminal. See
+docs/observability.md for the field contract.
 """
 from __future__ import annotations
 
@@ -58,6 +68,18 @@ ENV_BATCH_MAX_BYTES = "PULSEMESH_BATCH_MAX_BYTES"
 ENV_INGEST_MAX_INFLIGHT = "PULSEMESH_INGEST_MAX_INFLIGHT"
 ENV_INGEST_MAX_QUEUE = "PULSEMESH_INGEST_MAX_QUEUE"
 ENV_INGEST_QUEUE_WAIT_MS = "PULSEMESH_INGEST_QUEUE_WAIT_MS"
+ENV_LOG_LEVEL = "PULSEMESH_LOG_LEVEL"
+ENV_LOG_FORMAT = "PULSEMESH_LOG_FORMAT"
+ENV_SERVICE_NAME = "PULSEMESH_SERVICE_NAME"
+
+LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
+LOG_FORMATS = ("json", "text")
+DEFAULT_LOG_LEVEL = "INFO"
+DEFAULT_LOG_FORMAT = "json"
+DEFAULT_SERVICE_NAME = "ingest"
+# Service names land on every log line and in metric labels later;
+# keep them to the same log-safe alphabet as tenant ids.
+_SERVICE_NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
 # Defaults and the ranges validation accepts. The ceilings exist so
 # a typo (an extra zero) fails startup instead of silently removing
@@ -106,6 +128,9 @@ class Settings:
     ingest_max_inflight: int = DEFAULT_INGEST_MAX_INFLIGHT
     ingest_max_queue: int = DEFAULT_INGEST_MAX_QUEUE
     ingest_queue_wait_ms: int = DEFAULT_INGEST_QUEUE_WAIT_MS
+    log_level: str = DEFAULT_LOG_LEVEL
+    log_format: str = DEFAULT_LOG_FORMAT
+    service_name: str = DEFAULT_SERVICE_NAME
 
     def __post_init__(self) -> None:
         # These two must agree: auth on with no keys would lock out
@@ -128,6 +153,21 @@ class Settings:
         _check_range(
             "ingest_queue_wait_ms", self.ingest_queue_wait_ms, 0, 60_000
         )
+        if self.log_level not in LOG_LEVELS:
+            raise ValueError(
+                f"log_level must be one of {', '.join(LOG_LEVELS)}, "
+                f"got {self.log_level!r}"
+            )
+        if self.log_format not in LOG_FORMATS:
+            raise ValueError(
+                f"log_format must be one of {', '.join(LOG_FORMATS)}, "
+                f"got {self.log_format!r}"
+            )
+        if not _SERVICE_NAME_RE.match(self.service_name):
+            raise ValueError(
+                f"service_name {self.service_name!r} is invalid "
+                "(1-64 chars: letters, digits, . _ -)"
+            )
 
     @classmethod
     def disabled(cls) -> "Settings":
@@ -142,6 +182,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     event_log_path = _parse_event_log_path(env)
     event_log_fsync = _parse_event_log_fsync(env)
     limits = _parse_limits(env)
+    logging_settings = _parse_logging(env)
     raw = env.get(ENV_API_KEYS, "").strip()
     if not raw:
         return Settings(
@@ -150,6 +191,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
             event_log_path=event_log_path,
             event_log_fsync=event_log_fsync,
             **limits,
+            **logging_settings,
         )
     return Settings(
         entries=tuple(_parse_entries(raw)),
@@ -157,7 +199,43 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         event_log_path=event_log_path,
         event_log_fsync=event_log_fsync,
         **limits,
+        **logging_settings,
     )
+
+
+def _parse_logging(env: Mapping[str, str]) -> dict[str, str]:
+    """Log level/format/service name. Same fail-loud rule as the
+    limits parser: a typo'd level must fail startup, not silently
+    fall back to INFO and hide the debug lines an operator just
+    asked for during an incident. Values are normalised (level
+    upper, format lower) so "info"/"JSON" work as expected."""
+    level = env.get(ENV_LOG_LEVEL, "").strip().upper() or DEFAULT_LOG_LEVEL
+    if level not in LOG_LEVELS:
+        raise ValueError(
+            f"{ENV_LOG_LEVEL}={level!r} is not a log level "
+            f"(use {', '.join(LOG_LEVELS)})"
+        )
+    log_format = (
+        env.get(ENV_LOG_FORMAT, "").strip().lower() or DEFAULT_LOG_FORMAT
+    )
+    if log_format not in LOG_FORMATS:
+        raise ValueError(
+            f"{ENV_LOG_FORMAT}={log_format!r} is not a log format "
+            f"(use {', '.join(LOG_FORMATS)})"
+        )
+    service_name = (
+        env.get(ENV_SERVICE_NAME, "").strip() or DEFAULT_SERVICE_NAME
+    )
+    if not _SERVICE_NAME_RE.match(service_name):
+        raise ValueError(
+            f"{ENV_SERVICE_NAME}={service_name!r} is invalid "
+            "(1-64 chars: letters, digits, . _ -)"
+        )
+    return {
+        "log_level": level,
+        "log_format": log_format,
+        "service_name": service_name,
+    }
 
 
 def _check_range(name: str, value: int, low: int, high: int) -> None:
