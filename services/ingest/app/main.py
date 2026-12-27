@@ -18,6 +18,13 @@ an ``X-API-Key`` header belonging to the tenant named in the event.
 With no keys configured the service runs in developer mode — no
 auth, no limiting — and /healthz says so out loud. It likewise
 reports whether the event log is durable or in-memory.
+
+Structured logging and request tracing landed on Day 6
+(ADR-0006): every request gets a request id and a W3C trace
+context, every response echoes them, error bodies carry the
+request id, and one JSON access-log line per request records
+route template, status and duration — never headers, query
+strings, payloads or keys. See docs/observability.md.
 """
 from __future__ import annotations
 
@@ -29,9 +36,11 @@ from contextlib import asynccontextmanager
 from enum import Enum
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from pydantic import BaseModel, Field, field_validator
 
 from app.backpressure import AdmissionGate
@@ -45,11 +54,18 @@ from app.eventlog import (
     open_event_log,
 )
 from app.metrics import IngestMetrics
+from app.observability import (
+    RequestContextMiddleware,
+    access_logger,
+    bind_tenant,
+    configure_logging,
+    current_context,
+)
 from app.ratelimit import RateDecision, RateLimiter
 from app.security import ApiKeyStore
 from app.tenants import Tenant
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 
 
 class EventKind(str, Enum):
@@ -96,6 +112,7 @@ def create_app(
     if settings is None:
         settings = load_settings()
 
+    logger = configure_logging(settings)
     key_store = ApiKeyStore(settings.entries)
     limiter = RateLimiter()
     log = event_log if event_log is not None else open_event_log(settings)
@@ -120,6 +137,71 @@ def create_app(
     app.state.admission_gate = gate
     app.state.metrics = metrics
 
+    # Outermost layer: correlation ids must exist before anything
+    # can fail, and the access log must see the final status —
+    # including errors raised by routing itself (404s).
+    app.add_middleware(
+        RequestContextMiddleware, logger=access_logger()
+    )
+
+    def _request_id() -> str | None:
+        context = current_context()
+        return context.request_id if context is not None else None
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_exception_handler(
+        _request: Request, exc: StarletteHTTPException
+    ) -> JSONResponse:
+        # Same body shape clients already parse ({"detail": ...}),
+        # plus request_id as a sibling: a client quoting it in a
+        # bug report lands us on the exact log lines. Adding a
+        # field is backwards compatible; renaming detail would not
+        # be, so detail stays exactly as FastAPI shaped it.
+        return JSONResponse(
+            {"detail": exc.detail, "request_id": _request_id()},
+            status_code=exc.status_code,
+            headers=getattr(exc, "headers", None),
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_exception_handler(
+        _request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        # FastAPI's default body echoes the submitted input back in
+        # each error. Event payloads are tenant data — a tag value
+        # can be a secret someone pasted by mistake — so report
+        # field and rule only, the same rule batch item errors
+        # already follow (Day 4). "detail" stays a list of
+        # {loc, msg, type} so existing parsers keep working.
+        detail = [
+            {
+                "loc": list(err["loc"]),
+                "msg": err["msg"],
+                "type": err["type"],
+            }
+            for err in exc.errors()
+        ]
+        return JSONResponse(
+            {"detail": detail, "request_id": _request_id()},
+            status_code=422,
+        )
+
+    # One startup line stating the posture out loud, like
+    # /healthz: auth on/off, durable or memory, log format. The
+    # first thing to check in a fresh deployment's logs.
+    logger.info(
+        "service_started",
+        extra={
+            "event": "service_started",
+            "version": VERSION,
+            "auth_enabled": settings.auth_enabled,
+            "event_log_mode": log.stats().mode,
+            "event_log_durable": log.stats().durable,
+            "log_level": settings.log_level,
+            "log_format": settings.log_format,
+        },
+    )
+
     def require_tenant(request: Request) -> Tenant | None:
         """Resolve the caller from X-API-Key.
 
@@ -135,6 +217,10 @@ def create_app(
         tenant = key_store.authenticate(header)
         if tenant is None:
             raise HTTPException(401, "invalid API key")
+        # From here on, log lines for this request carry the
+        # authenticated tenant — never a tenant_id from a payload,
+        # which is caller-controlled (see observability.context).
+        bind_tenant(tenant.id)
         return tenant
 
     def spend_quota(
