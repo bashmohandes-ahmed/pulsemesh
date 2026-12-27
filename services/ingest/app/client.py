@@ -16,6 +16,16 @@ device/service team can copy or depend on:
 The transport is injectable so tests (and embedders with their own
 HTTP stack) do not need a live server; the default transport is
 stdlib ``urllib`` so the client adds no dependency.
+
+Tracing (Day 6, ADR-0006): every attempt carries a fresh
+``X-Request-ID`` and a ``traceparent`` span under one trace per
+``send_events`` call — or under the caller's trace, when the
+embedding service passes its inbound ``traceparent`` — so a batch
+can be followed from sender logs into ingest logs and back. The
+server's request ids are collected on the report for the same
+reason. Ids are validated before sending: a malformed traceparent
+is a bug in the caller, and failing loudly beats silently
+starting a disconnected trace.
 """
 from __future__ import annotations
 
@@ -26,6 +36,14 @@ import urllib.request
 import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable
+
+from app.observability.context import (
+    child_traceparent,
+    is_valid_request_id,
+    new_request_id,
+    new_traceparent,
+    parse_traceparent,
+)
 
 # (method, url, headers, json_body) -> (status, headers, json_body)
 Transport = Callable[
@@ -61,6 +79,10 @@ class SendReport:
         default_factory=list
     )
     requests: int = 0  # HTTP requests made, retries included
+    # X-Request-ID of every attempt, in order, as echoed by the
+    # server (falling back to the id we sent). Quote one in a bug
+    # report and the ingest access log has the matching line.
+    request_ids: list[str] = field(default_factory=list)
 
 
 def _urllib_transport(
@@ -93,6 +115,13 @@ def _urllib_transport(
         return exc.code, dict(exc.headers.items()), parsed
 
 
+def _response_request_id(headers: dict[str, str]) -> str | None:
+    for name, value in headers.items():
+        if name.lower() == "x-request-id":
+            return value
+    return None
+
+
 def parse_retry_after(headers: dict[str, str], default: float) -> float:
     """Seconds from a Retry-After header (delta-seconds form).
 
@@ -115,6 +144,12 @@ def parse_retry_after(headers: dict[str, str], default: float) -> float:
 class PulseMeshClient:
     base_url: str
     api_key: str | None = None
+    # Caller correlation, when the embedding service has some: an
+    # inbound W3C traceparent to continue, and/or a request id to
+    # use for the first attempt (retries mint fresh ids — reusing
+    # one would make two attempts indistinguishable in the logs).
+    traceparent: str | None = None
+    request_id: str | None = None
     batch_size: int = 500
     max_attempts: int = 5
     # Cap on a single Retry-After wait: a server asking for an hour
@@ -131,15 +166,34 @@ class PulseMeshClient:
             raise ValueError(
                 f"max_attempts must be >= 1, got {self.max_attempts}"
             )
+        if self.traceparent is not None and (
+            parse_traceparent(self.traceparent) is None
+        ):
+            raise ValueError(
+                "traceparent must be a valid W3C traceparent header "
+                "(00-<32 hex>-<16 hex>-<2 hex>)"
+            )
+        if self.request_id is not None and not is_valid_request_id(
+            self.request_id
+        ):
+            raise ValueError(
+                "request_id must be 8-128 chars of letters, digits, "
+                ". _ - (the shape the server honours; anything else "
+                "would be replaced server-side and correlation lost)"
+            )
         self.base_url = self.base_url.rstrip("/")
 
     def send_events(self, events: list[dict[str, Any]]) -> SendReport:
         """Send events in chunks; see module docstring for semantics."""
         prepared = [self._with_idempotency_key(e) for e in events]
         report = SendReport()
+        # One trace per send_events call: every chunk and retry is
+        # a span under it, so the whole delivery is one trace in
+        # the ingest logs even when it took several requests.
+        trace_root = self.traceparent or new_traceparent()
         for start in range(0, len(prepared), self.batch_size):
             chunk = prepared[start : start + self.batch_size]
-            self._send_chunk(chunk, report)
+            self._send_chunk(chunk, report, trace_root)
         return report
 
     @staticmethod
@@ -149,11 +203,28 @@ class PulseMeshClient:
         return {**event, "idempotency_key": uuid.uuid4().hex}
 
     def _send_chunk(
-        self, chunk: list[dict[str, Any]], report: SendReport
+        self,
+        chunk: list[dict[str, Any]],
+        report: SendReport,
+        trace_root: str,
     ) -> None:
         pending = list(chunk)
         for attempt in range(1, self.max_attempts + 1):
-            headers = {}
+            # Fresh request id and child span per attempt: attempts
+            # are distinct requests server-side, and the trace is
+            # what joins them, not a reused request id. A
+            # caller-supplied request id names the first attempt
+            # only, for the same reason.
+            request_id = (
+                self.request_id
+                if attempt == 1 and not report.request_ids
+                and self.request_id
+                else new_request_id()
+            )
+            headers = {
+                "X-Request-ID": request_id,
+                "traceparent": child_traceparent(trace_root),
+            }
             if self.api_key:
                 headers["X-API-Key"] = self.api_key
             status, resp_headers, body = self.transport(
@@ -163,6 +234,9 @@ class PulseMeshClient:
                 {"events": pending},
             )
             report.requests += 1
+            report.request_ids.append(
+                _response_request_id(resp_headers) or request_id
+            )
             if status in (202, 422) and "results" in body:
                 pending = self._absorb_results(pending, body, report)
                 if not pending:
