@@ -7,7 +7,7 @@ Week 1 · Ingest done right
 - Day 4: batching + backpressure ✅
 - Day 5: load test harness, publish first numbers ✅
 - Day 6: structured logging + request tracing IDs ✅
-- Day 7: Week 1 postmortem + demo
+- Day 7: Week 1 postmortem + demo ✅
 
 Week 2 · Stream processing
 - Partitioned stream, consumer groups, exactly-once aggregation windows, late-event handling, anomaly detection v1 (EWMA), alert rules engine.

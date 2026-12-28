@@ -196,3 +196,49 @@ formatter not at call sites — was about what an attacker or a
 careless future call site could put into a file that gets shipped
 to a log platform and pasted into tickets. Correlation is the
 feature; not leaking is the design.
+
+## Day 7 — 2026-12-28 · Week 1 postmortem + demo
+
+- `tools/demo/` package: one command (`python -m tools.demo`)
+  drives the real ingest app end to end — health, authentication
+  (missing/wrong key → 401), tenant scoping (403), single event
+  with offset + tracing/rate-limit headers, idempotent retry
+  returning the original offset, a mixed batch (valid + duplicate
+  + invalid + tenant-mismatch, per-item summary checked exactly),
+  readback (count/latest/replay), rate limiting (burst-3 tenant:
+  202,202,202,429,429 with `Retry-After`), and `/healthz` counter
+  deltas matching the traffic. Steps record pass/fail/skip
+  instead of asserting, so a misconfigured target reports every
+  mismatch; exit 0/2/1 for pass/check-failure/usage. In-process
+  by default (auth on, in-memory log, demo keys labelled
+  not-a-secret, logs quiet unless `--verbose`); `--base-url`
+  drives a running server, checking deltas against a snapshot so
+  pre-existing data does not break it, with `--run-id` to avoid
+  deduping against a previous run and the rate-limit step
+  honestly skipped without a sacrificial noisy tenant.
+- Deterministic synthetic telemetry (`tools/demo/synthetic.py`):
+  seeded per event index, so slicing is consistent and the same
+  seed produces byte-identical traffic anywhere; six synthetic
+  cell sites, metrics + heartbeats, every event tagged
+  `synthetic: true`. No synthetic value is ever presented as a
+  measurement.
+- docs/demo.md (what each step proves, real captured output,
+  live-server caveats), docs/week1-postmortem.md: Days 1–6
+  reviewed against only the recorded numbers — Day 5 load results
+  cited with their caveats, SLOs stated as not yet demonstrated,
+  the Day 6 date slip, single-writer ceiling, per-process rate
+  limiting, untested saturation defaults, thin load evidence,
+  and Week 2 risks (exactly-once semantics first). README gains
+  a Demo section; roadmap Week 1 complete.
+
+files: 101 in repo (excluding .venv, caches and the runtime event
+log), 357 tests passing
+
+Learned: a demo is a contract test wearing a friendly face. The
+first run failed its own rate-limit step — synthetic events at
+index 10000 carried timestamps 2.8 hours in the future and the
+service correctly rejected them — which is the demo doing its
+job before a reader had to. Writing the postmortem also forced
+the honest sentence the numbers had been avoiding: p99 under the
+SLO target in-process is not the SLO demonstrated, and saying so
+in the repo is worth more than the number.

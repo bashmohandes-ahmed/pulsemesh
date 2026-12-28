@@ -4,7 +4,7 @@
 
 PulseMesh ingests high-volume device/service telemetry, processes it as an event stream, detects anomalies in real time, and serves live dashboards with strict latency SLOs. It is designed the way large-scale engineering organisations (Amazon, Apple, Microsoft) design systems: documented architecture decisions, measurable SLOs, automated testing at every layer, infrastructure as code, and a public build log.
 
-> Status: Day 6 — structured logging + request tracing IDs. See [BUILD_LOG.md](BUILD_LOG.md) for the daily progress and [docs/ROADMAP.md](docs/ROADMAP.md) for what ships next.
+> Status: Day 7 — Week 1 postmortem + runnable demo. See [BUILD_LOG.md](BUILD_LOG.md) for the daily progress and [docs/ROADMAP.md](docs/ROADMAP.md) for what ships next.
 
 ## Why this project
 
@@ -122,6 +122,22 @@ query strings, payloads or API keys, with redaction enforced in
 the logging pipeline itself. Guide:
 [docs/observability.md](docs/observability.md); rationale:
 [ADR-0006](docs/adr/0006-structured-logging-and-tracing.md).
+
+## Demo
+
+Week 1 in one command — auth, tenant scoping, single + batch
+ingest, idempotent retries, rate limiting, readback and the
+`/healthz` counters, checked step by step against the real app
+with deterministic synthetic telemetry:
+
+```bash
+cd services/ingest
+python -m tools.demo
+```
+
+Guide, sample output and how to point it at a running server:
+[docs/demo.md](docs/demo.md). What Week 1 proved, what it got
+wrong, and what Week 2 risks: [docs/week1-postmortem.md](docs/week1-postmortem.md).
 
 ## Run locally
 
