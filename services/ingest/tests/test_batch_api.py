@@ -110,6 +110,30 @@ def test_duplicate_inside_and_across_batches():
     assert client.get("/v1/events/count").json() == {"stored": 1}
 
 
+def test_retrying_a_distinct_batch_preserves_offsets_and_count():
+    client = dev_client()
+    payload = {"events": [
+        event(idempotency_key="reading-a", ts_ms=1700000000000, value=0.2),
+        event(idempotency_key="reading-b", ts_ms=1700000001000, value=0.7),
+    ]}
+
+    first = client.post("/v1/events/batch", json=payload)
+    assert first.status_code == 202
+    assert first.json()["summary"]["accepted"] == 2
+    offsets = [item["offset"] for item in first.json()["results"]]
+    assert offsets == [0, 1]
+    count = client.get("/v1/events/count").json()
+    assert count == {"stored": 2}
+
+    retry = client.post("/v1/events/batch", json=payload)
+    assert retry.status_code == 202
+    body = retry.json()
+    assert body["summary"]["duplicates"] == 2
+    assert [item["status"] for item in body["results"]] == ["duplicate", "duplicate"]
+    assert [item["offset"] for item in body["results"]] == offsets
+    assert client.get("/v1/events/count").json() == count
+
+
 def test_envelope_rules():
     client = dev_client(batch_max_events=2)
     assert client.post("/v1/events/batch", json={}).status_code == 422
