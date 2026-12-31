@@ -242,3 +242,108 @@ job before a reader had to. Writing the postmortem also forced
 the honest sentence the numbers had been avoiding: p99 under the
 SLO target in-process is not the SLO demonstrated, and saying so
 in the repo is worth more than the number.
+
+## Day 8 — 2026-12-29 · Partitioned stream + consumer groups
+
+Week 2 opens with the stream foundation the aggregation, anomaly
+and alert workers will consume from. (Anomaly detection v1, the
+EWMA detector, shipped early on the evening of 2026-12-28 and is
+not part of today's count beyond its tests already being in the
+suite: 371 passing before today.)
+
+- `app/stream/` package, stdlib-only: deterministic (tenant,
+  source) key routing via SHA-256 over a length-prefixed encoding
+  — never Python's salted `hash()`, which would route the same
+  device differently in each process — with key/config validation
+  (empty/blank/oversized keys and bool/non-int partition counts
+  rejected, not routed).
+- Partitioned log: per-partition dense offsets, high watermark,
+  fetch with limit, per-key ordering preserved among other keys'
+  traffic, producer idempotency-key dedupe returning the original
+  record, mapping payloads copied on append, one lock so
+  concurrent appends keep offsets dense and per-producer order.
+  Fetching past the high watermark is an error, not an empty
+  result; fetching at it means caught up.
+- Consumer groups: join/leave with immediate rebalance, range
+  assignment as a pure function (sorted members, contiguous
+  ranges, sizes within one, join order irrelevant, standbys past
+  the partition count), committed offsets that move forward only
+  and survive an empty group, generation fencing against zombie
+  members, fetch-next that redelivers until commit, and
+  per-partition/total lag.
+- Delivery is at-least-once and says so everywhere it matters:
+  docs/stream-processing.md lists what exactly-once still needs
+  (durable partitions, transactional offset/state coupling,
+  restart-proof producer dedupe, a late-event policy) instead of
+  claiming it. ADR-0007 records the decisions; roadmap Week 2
+  broken into days with Day 8 and anomaly v1 ticked; README
+  status and a stream-processing section added.
+- Honest limits: in-memory only (log, dedupe index, group state
+  reset on restart), single process, no heartbeat/failure
+  detection, no retention, not wired into ingest yet — wiring
+  waits for durable partition storage so Day 3's durability
+  guarantee is not traded away.
+
+files: 117 in repo (excluding .venv, caches and the runtime event
+log), 448 tests passing (77 new stream tests)
+
+Learned: the ordering guarantee is a routing property before it is
+a storage property. Everything downstream — windows, anomaly
+baselines, alert dedup — quietly assumes a key's records arrive in
+order, and that assumption is only as strong as the hash function:
+one salted `hash()` and it breaks on the first restart, silently,
+in a way no downstream test would catch. Pinning the routing
+scheme with a test that recomputes the digest makes changing it a
+deliberate, migration-carrying decision instead of an accident.
+
+## Day 9 — 2026-12-30 · Aggregation windows + late-event handling
+
+- `app/aggregation/` package, stdlib-only: epoch-aligned, half-open
+  event-time windows in integer milliseconds (the ingest schema's
+  `ts_ms`, so no conversion on the way in) — tumbling and hopping
+  assigners, with `hop > size` rejected because gaps would silently
+  drop events, and hopping fan-out capped so a units typo fails at
+  construction instead of allocating millions of window states.
+- Keyed aggregator over (tenant, source, metric): count/sum/min/
+  max/mean per window, tenant inside the key so naming collisions
+  cannot merge tenants, validation mirroring ingest limits
+  (non-finite values, blank/oversized keys, bool timestamps all
+  rejected at construction). Empty windows emit nothing — zero rows
+  are a presentation choice, not fabricated data.
+- Monotonic watermark, caller-driven, never guessed from the wall
+  clock; regression raises instead of un-finalising emitted
+  windows. A window finalises at `end + allowed_lateness`, emits
+  exactly once per process in deterministic (end, start, key)
+  order, and late-but-allowed events update it until then. Events
+  after finalisation go to a bounded, counted late-event side
+  output with the exact missed windows — per-window judgement, so
+  hopping events can be partially late and `add()` reports the
+  split. Emitted aggregates are never mutated retroactively.
+- Duplicate absorption for at-least-once redelivery: `(tenant,
+  event_id)` dedupe, first delivery wins, checked before lateness.
+  Retention is watermark-bounded (ids forgotten once every window
+  the event could belong to is finalised), so expiry changes a
+  redelivery's classification from duplicate to late but can never
+  double-count. The optional hard cap that *can* double-count is
+  off by default and counts every early eviction.
+- Still not exactly-once, and says so: state is in-memory, stream
+  offsets are not transactionally coupled to emission, and no
+  durable checkpoint exists yet. docs/aggregation.md keeps the
+  prerequisites list current; ADR-0008 records the decisions;
+  roadmap Day 9 ticked with exactly-once left open; README status
+  and an aggregation section added. Not wired into ingest yet, for
+  the same durability reason as Day 8.
+
+files: 126 in repo (excluding .venv, caches and the runtime event
+log), 544 tests passing (96 new aggregation tests)
+
+Learned: late data is where aggregation semantics stop being
+arithmetic and start being a contract. Every choice — finalise at
+end + lateness, judge lateness per window, side-output instead of
+retroactive merge, dedupe before lateness, retention tied to the
+watermark — is really a promise about what an emitted number means
+and what happens to data that disagrees with it. The code for each
+is a few lines; deciding that "final means final, and everything
+else stays visible and counted" is the design, and it is also
+exactly the groundwork exactly-once will stand on when durable
+state arrives.
