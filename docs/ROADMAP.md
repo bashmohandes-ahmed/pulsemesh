@@ -22,7 +22,11 @@ Week 2 · Stream processing
   first)
 - Anomaly detection v1 (EWMA) ✅ — shipped early, evening of
   2026-12-28; wiring into the stream comes with alert rules
-- Alert rules engine
+- Day 10: alert rules engine ✅ (threshold rules over window
+  aggregates, pending/firing/resolved in event time,
+  for-duration + clear-threshold hysteresis + renotify,
+  stale-window rejection; in-memory, no no-data alerting
+  claimed)
 
 Week 3 · Storage & query
 - Time-series storage, downsampling/retention, query API, dashboard (live charts), auth + multi-tenancy hardening.

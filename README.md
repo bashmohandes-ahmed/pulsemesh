@@ -4,7 +4,7 @@
 
 PulseMesh ingests high-volume device/service telemetry, processes it as an event stream, detects anomalies in real time, and serves live dashboards with strict latency SLOs. It is designed the way large-scale engineering organisations (Amazon, Apple, Microsoft) design systems: documented architecture decisions, measurable SLOs, automated testing at every layer, infrastructure as code, and a public build log.
 
-> Status: Day 9 — aggregation windows + late-event handling (Week 2). See [BUILD_LOG.md](BUILD_LOG.md) for the daily progress and [docs/ROADMAP.md](docs/ROADMAP.md) for what ships next.
+> Status: Day 10 — alert rules engine (Week 2). See [BUILD_LOG.md](BUILD_LOG.md) for the daily progress and [docs/ROADMAP.md](docs/ROADMAP.md) for what ships next.
 
 ## Why this project
 
@@ -168,6 +168,20 @@ at-least-once redelivery does not double-count. This is still
 not yet transactionally coupled to emission. Contract and limits:
 [docs/aggregation.md](docs/aggregation.md); rationale:
 [ADR-0008](docs/adr/0008-aggregation-windows-and-late-events.md).
+
+## Alert rules
+
+`app/alerts/` evaluates Day 9 window aggregates against
+threshold rules: per-(tenant, rule, source) inactive/pending/
+firing state, a for-duration the condition must hold before
+firing, clear-threshold hysteresis so hovering values do not
+flap, and renotify intervals — all measured in event time
+(window ends), so evaluation is deterministic and replayable.
+Stale/replayed windows are ignored and counted. The engine
+returns transitions; it sends nothing, keeps state in memory,
+and does not claim "no data" alerting. Contract and limits:
+[docs/alerting.md](docs/alerting.md); rationale:
+[ADR-0009](docs/adr/0009-alert-rules-over-aggregates.md).
 
 ## Run locally
 
