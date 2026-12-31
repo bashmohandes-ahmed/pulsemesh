@@ -347,3 +347,37 @@ is a few lines; deciding that "final means final, and everything
 else stays visible and counted" is the design, and it is also
 exactly the groundwork exactly-once will stand on when durable
 state arrives.
+
+## Day 10 — 2026-12-31 · Alert rules engine
+
+- `app/alerts/` package, stdlib-only: threshold rules over Day 9
+  window aggregates (mean/total/min/max/count chosen explicitly
+  per rule), validated at construction — finite thresholds only,
+  tenant inside rule identity, source exact or `*`, metric never
+  wildcarded, clear-threshold hysteresis required to sit on the
+  healthy side.
+- Per-(tenant, rule, source) inactive/pending/firing state
+  machine in event time (window ends): for-duration before
+  firing, pending resets silently, firing resolves only across
+  the clear line, renotify intervals rate-limit repeats, and
+  transitions carry value/threshold/window/severity plus
+  `since_ms` (incident start, not fire time). Stale or replayed
+  windows are ignored and counted, never re-evaluated.
+  Unregistering a rule resolves its firing alerts through the
+  same transition channel instead of dangling incidents.
+- Honest limits: in-memory single-process state (re-fires after
+  restart), no "no data" alerting (event-time evaluation cannot
+  notice silence), no notification delivery/silences/grouping,
+  anomaly scores not yet an alert input, not wired into ingest
+  yet for the Days 8–9 durability reason. docs/alerting.md +
+  ADR-0009 record the contract; roadmap Day 10 ticked; README
+  status and an alert-rules section added.
+
+files: 134 in repo (excluding .venv, caches and the runtime event
+log), 626 tests passing (82 new alert tests)
+
+Learned: alerting quality is mostly anti-flapping design. The
+threshold comparison is one line; for-duration, hysteresis and
+renotify are what decide whether anyone still reads the alerts in
+month two — and making them explicit rule fields, measured in
+event time, keeps every firing explainable by replay.
