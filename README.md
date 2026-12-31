@@ -4,7 +4,7 @@
 
 PulseMesh ingests high-volume device/service telemetry, processes it as an event stream, detects anomalies in real time, and serves live dashboards with strict latency SLOs. It is designed the way large-scale engineering organisations (Amazon, Apple, Microsoft) design systems: documented architecture decisions, measurable SLOs, automated testing at every layer, infrastructure as code, and a public build log.
 
-> Status: Day 7 — Week 1 postmortem + runnable demo. See [BUILD_LOG.md](BUILD_LOG.md) for the daily progress and [docs/ROADMAP.md](docs/ROADMAP.md) for what ships next.
+> Status: Day 9 — aggregation windows + late-event handling (Week 2). See [BUILD_LOG.md](BUILD_LOG.md) for the daily progress and [docs/ROADMAP.md](docs/ROADMAP.md) for what ships next.
 
 ## Why this project
 
@@ -138,6 +138,36 @@ python -m tools.demo
 Guide, sample output and how to point it at a running server:
 [docs/demo.md](docs/demo.md). What Week 1 proved, what it got
 wrong, and what Week 2 risks: [docs/week1-postmortem.md](docs/week1-postmortem.md).
+
+## Stream processing (in progress, Week 2)
+
+`app/stream/` is the partitioned-stream foundation the aggregation,
+anomaly and alert workers will consume from: deterministic
+(tenant, source) key routing (SHA-256, never Python's salted
+`hash()`), per-key ordering within a partition, dense offsets, and
+consumer groups with range assignment, forward-only committed
+offsets, generation fencing and per-partition lag. Delivery is
+**at-least-once** — exactly-once is explicitly not claimed until
+durable partitions and transactional offset/state coupling exist.
+The EWMA anomaly detector (`app/anomaly.py`) shipped early on
+2026-12-28. Design and limits: [docs/stream-processing.md](docs/stream-processing.md);
+rationale: [ADR-0007](docs/adr/0007-partitioned-stream-and-consumer-groups.md).
+
+## Aggregation windows & late events
+
+`app/aggregation/` aggregates the stream by (tenant, source,
+metric) over epoch-aligned event-time windows — tumbling or
+hopping — with count/sum/min/max/mean per window. A monotonic
+**watermark** drives finalisation: a window emits once (per
+process) when the watermark reaches its end plus the configured
+**allowed lateness**; events arriving after that go to a bounded,
+counted late-event side output instead of mutating an emitted
+result, and duplicate event ids are absorbed while retained so
+at-least-once redelivery does not double-count. This is still
+**not exactly-once** — state is in-memory and offset commits are
+not yet transactionally coupled to emission. Contract and limits:
+[docs/aggregation.md](docs/aggregation.md); rationale:
+[ADR-0008](docs/adr/0008-aggregation-windows-and-late-events.md).
 
 ## Run locally
 

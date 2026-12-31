@@ -10,7 +10,19 @@ Week 1 · Ingest done right
 - Day 7: Week 1 postmortem + demo ✅
 
 Week 2 · Stream processing
-- Partitioned stream, consumer groups, exactly-once aggregation windows, late-event handling, anomaly detection v1 (EWMA), alert rules engine.
+- Day 8: partitioned stream + consumer groups ✅ (per-key ordering,
+  range assignment, forward-only commits, lag; at-least-once —
+  exactly-once prerequisites documented, not claimed)
+- Day 9: aggregation windows + late-event handling ✅ (tumbling/
+  hopping windows, monotonic watermarks, allowed lateness, late
+  side output, duplicate absorption within retained state;
+  at-least-once — exactly-once still not claimed)
+- Exactly-once aggregation (needs durable partitions +
+  transactional offset/state coupling + durable aggregator state
+  first)
+- Anomaly detection v1 (EWMA) ✅ — shipped early, evening of
+  2026-12-28; wiring into the stream comes with alert rules
+- Alert rules engine
 
 Week 3 · Storage & query
 - Time-series storage, downsampling/retention, query API, dashboard (live charts), auth + multi-tenancy hardening.
