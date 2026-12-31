@@ -381,3 +381,41 @@ threshold comparison is one line; for-duration, hysteresis and
 renotify are what decide whether anyone still reads the alerts in
 month two — and making them explicit rule fields, measured in
 event time, keeps every firing explainable by replay.
+
+## Day 11 — 2026-12-31 · Time-series storage
+
+- `app/timeseries/` package, stdlib-only: stores Day 9 emitted
+  aggregates as immutable points, one per (tenant, source,
+  metric, window). Identical redelivery is absorbed as a
+  duplicate; a different aggregate for the same window is refused
+  and counted, because overwriting would rewrite what alerts
+  already fired on. Validation at the edge (count ≥ 1, finite,
+  min ≤ mean ≤ max) keeps corrupt aggregates out of every future
+  downsample.
+- Half-open range queries on window start, tenant exact by
+  construction (no cross-tenant query exists), gaps absent rather
+  than zero-filled. Downsampling into epoch-aligned buckets
+  recombines count/total/min/max, so bucket means are true
+  count-weighted means — pinned by a test where mean-of-means
+  would say 60 and the truth is ~11. Buckets report how many
+  windows fed them, so partial buckets look partial.
+- Retention is explicit and counted: `prune` by window end,
+  optional per-series cap evicting oldest-first, both in
+  `stats()`. Out-of-order appends stay sorted; concurrent appends
+  lose nothing.
+- Honest limits: in-memory single-process (restart loses every
+  point), no durability/compression/query API/dashboard yet, not
+  wired into ingest for the Days 8–10 durability reason.
+  docs/timeseries.md + ADR-0010 record the contract; roadmap
+  Day 11 ticked; README status and a storage section added.
+
+files: 140 in repo (134 at Day 10 + 6 new, same counting
+convention as previous days), 662 tests passing (36 new
+time-series tests)
+
+Learned: the four numbers an aggregate carries — count, total,
+min, max — are a storage format, not just a summary. Because they
+recombine exactly, downsampling needs no approximation and no
+mean-of-means error, and the chart can never disagree with the
+alert that fired on the same window. Choosing what to store was
+really choosing which questions stay answerable later.
