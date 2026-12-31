@@ -4,7 +4,7 @@
 
 PulseMesh ingests high-volume device/service telemetry, processes it as an event stream, detects anomalies in real time, and serves live dashboards with strict latency SLOs. It is designed the way large-scale engineering organisations (Amazon, Apple, Microsoft) design systems: documented architecture decisions, measurable SLOs, automated testing at every layer, infrastructure as code, and a public build log.
 
-> Status: Day 10 — alert rules engine (Week 2). See [BUILD_LOG.md](BUILD_LOG.md) for the daily progress and [docs/ROADMAP.md](docs/ROADMAP.md) for what ships next.
+> Status: Day 11 — time-series storage (Week 3). See [BUILD_LOG.md](BUILD_LOG.md) for the daily progress and [docs/ROADMAP.md](docs/ROADMAP.md) for what ships next.
 
 ## Why this project
 
@@ -182,6 +182,20 @@ returns transitions; it sends nothing, keeps state in memory,
 and does not claim "no data" alerting. Contract and limits:
 [docs/alerting.md](docs/alerting.md); rationale:
 [ADR-0009](docs/adr/0009-alert-rules-over-aggregates.md).
+
+## Time-series storage
+
+`app/timeseries/` stores Day 9 emitted aggregates as immutable
+points, one per (tenant, source, metric, window): identical
+redeliveries are absorbed, conflicting re-emissions are refused,
+and tenant isolation is by construction. Range queries are
+half-open and fabricate no zero points for gaps; downsampling
+recombines count/total/min/max, so bucket means are true
+count-weighted means, never means of means. Retention is explicit
+(`prune`, per-series caps) and counted. In-memory and
+single-process — durable storage is not claimed. Contract and
+limits: [docs/timeseries.md](docs/timeseries.md); rationale:
+[ADR-0010](docs/adr/0010-timeseries-store-over-aggregates.md).
 
 ## Run locally
 

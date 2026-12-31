@@ -29,7 +29,11 @@ Week 2 · Stream processing
   claimed)
 
 Week 3 · Storage & query
-- Time-series storage, downsampling/retention, query API, dashboard (live charts), auth + multi-tenancy hardening.
+- Day 11: time-series storage ✅ (immutable aggregate points,
+  duplicate absorption/conflict refusal, half-open range queries,
+  count-weighted downsampling, explicit counted retention;
+  in-memory, durable storage not claimed)
+- Downsampling/retention hardening, query API, dashboard (live charts), auth + multi-tenancy hardening.
 
 Week 4 · Production engineering
 - Docker + Kubernetes manifests, Terraform, chaos tests (kill workers mid-stream), SLO dashboards, security review, v1.0 release + write-up.
