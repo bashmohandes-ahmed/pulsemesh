@@ -33,7 +33,13 @@ Week 3 · Storage & query
   duplicate absorption/conflict refusal, half-open range queries,
   count-weighted downsampling, explicit counted retention;
   in-memory, durable storage not claimed)
-- Downsampling/retention hardening, query API, dashboard (live charts), auth + multi-tenancy hardening.
+- Day 12: query API + dashboard (live charts) ✅ (tenant-scoped
+  series discovery, bounded half-open queries with reported
+  truncation, count-weighted downsampling over HTTP,
+  self-contained dashboard charting mean in a min/max band with
+  gaps kept as gaps; store still in-memory and not yet fed from
+  ingest, so a fresh process honestly charts nothing)
+- Downsampling/retention hardening, auth + multi-tenancy hardening.
 
 Week 4 · Production engineering
 - Docker + Kubernetes manifests, Terraform, chaos tests (kill workers mid-stream), SLO dashboards, security review, v1.0 release + write-up.

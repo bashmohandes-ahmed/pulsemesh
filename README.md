@@ -4,7 +4,7 @@
 
 PulseMesh ingests high-volume device/service telemetry, processes it as an event stream, detects anomalies in real time, and serves live dashboards with strict latency SLOs. It is designed the way large-scale engineering organisations (Amazon, Apple, Microsoft) design systems: documented architecture decisions, measurable SLOs, automated testing at every layer, infrastructure as code, and a public build log.
 
-> Status: Day 11 — time-series storage (Week 3). See [BUILD_LOG.md](BUILD_LOG.md) for the daily progress and [docs/ROADMAP.md](docs/ROADMAP.md) for what ships next.
+> Status: Day 12 — query API + live dashboard (Week 3). See [BUILD_LOG.md](BUILD_LOG.md) for the daily progress and [docs/ROADMAP.md](docs/ROADMAP.md) for what ships next.
 
 ## Why this project
 
@@ -196,6 +196,21 @@ count-weighted means, never means of means. Retention is explicit
 single-process — durable storage is not claimed. Contract and
 limits: [docs/timeseries.md](docs/timeseries.md); rationale:
 [ADR-0010](docs/adr/0010-timeseries-store-over-aggregates.md).
+
+## Query API & live dashboard
+
+`GET /v1/metrics/series` discovers a tenant's stored series and
+`GET /v1/metrics/query` returns bounded half-open range points —
+or count-weighted downsampled buckets with `step_ms` — with
+truncation reported, never silent. The tenant always comes from
+the API key; a `tenant_id` parameter can only confirm it.
+`GET /dashboard` is a self-contained page (no external assets)
+that charts mean inside a min/max band with the operator's key,
+breaking the line at gaps instead of zero-filling them. Nothing
+feeds the store from ingest yet, so a fresh process honestly
+charts nothing and says so. Contract and limits:
+[docs/query-api.md](docs/query-api.md); rationale:
+[ADR-0011](docs/adr/0011-query-api-and-dashboard.md).
 
 ## Run locally
 
