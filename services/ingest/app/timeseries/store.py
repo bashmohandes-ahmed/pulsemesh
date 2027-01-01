@@ -74,6 +74,21 @@ class DownsampledPoint:
 
 
 @dataclass(frozen=True)
+class SeriesSummary:
+    """Discovery view of one stored series (Day 12).
+
+    Bounds are the earliest window start and the latest window
+    end actually stored, so a dashboard can offer a range picker
+    that matches the data instead of guessing.
+    """
+
+    key: AggregationKey
+    points: int
+    first_start_ms: int
+    last_end_ms: int
+
+
+@dataclass(frozen=True)
 class StoreStats:
     series: int
     points: int
@@ -246,6 +261,37 @@ class TimeSeriesStore:
                     maximum=max(cur.maximum, p.maximum),
                 )
         return tuple(buckets[k] for k in sorted(buckets))
+
+    def series_summaries(
+        self, tenant_id: str
+    ) -> tuple[SeriesSummary, ...]:
+        """Every series stored for one tenant, sorted by key.
+
+        Tenant-exact like every other read: another tenant's
+        series are not listed, counted or hinted at. An unknown
+        tenant returns ``()``.
+        """
+        # Validate the tenant identity the same way queries do,
+        # so a blank tenant is a caller bug, not an empty result.
+        try:
+            AggregationKey(tenant_id, "probe", "probe")
+        except Exception as exc:
+            raise InvalidQueryError(str(exc)) from exc
+        with self._lock:
+            out = []
+            for key in sorted(self._series):
+                if key.tenant_id != tenant_id:
+                    continue
+                _, points = self._series[key]
+                if not points:
+                    continue
+                out.append(SeriesSummary(
+                    key=key,
+                    points=len(points),
+                    first_start_ms=points[0].start_ms,
+                    last_end_ms=max(p.end_ms for p in points),
+                ))
+            return tuple(out)
 
     def prune(self, before_ms: int) -> int:
         """Drop points whose window ended at or before ``before_ms``.

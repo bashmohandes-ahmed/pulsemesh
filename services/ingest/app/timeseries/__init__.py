@@ -15,6 +15,7 @@ from .store import (
     AppendOutcome,
     DownsampledPoint,
     SeriesPoint,
+    SeriesSummary,
     StoreStats,
     TimeSeriesStore,
 )
@@ -26,6 +27,7 @@ __all__ = [
     "InvalidPointError",
     "InvalidQueryError",
     "SeriesPoint",
+    "SeriesSummary",
     "StoreStats",
     "TimeSeriesError",
     "TimeSeriesStore",
