@@ -25,6 +25,13 @@ context, every response echoes them, error bodies carry the
 request id, and one JSON access-log line per request records
 route template, status and duration — never headers, query
 strings, payloads or keys. See docs/observability.md.
+
+The query API and live dashboard landed on Day 12 (ADR-0011):
+tenant-scoped series discovery and bounded range/downsample
+queries over the Day 11 time-series store, plus a self-contained
+dashboard page that calls them with the operator's key. The
+store is still in-memory and not yet fed from ingest, so a fresh
+process honestly charts nothing. See docs/query-api.md.
 """
 from __future__ import annotations
 
@@ -37,7 +44,7 @@ from enum import Enum
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -61,11 +68,14 @@ from app.observability import (
     configure_logging,
     current_context,
 )
+from app.query import QueryService
+from app.query.dashboard import DASHBOARD_HTML
 from app.ratelimit import RateDecision, RateLimiter
 from app.security import ApiKeyStore
 from app.tenants import Tenant
+from app.timeseries import InvalidQueryError, TimeSeriesStore
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 
 
 class EventKind(str, Enum):
@@ -100,6 +110,7 @@ class TelemetryEvent(BaseModel):
 def create_app(
     settings: Settings | None = None,
     event_log: AnyEventLog | None = None,
+    timeseries_store: TimeSeriesStore | None = None,
 ) -> FastAPI:
     """Build the ingest app. Tests pass explicit settings (and may
     inject a log to simulate restarts/failures); the module-level
@@ -122,6 +133,16 @@ def create_app(
         queue_wait_seconds=settings.ingest_queue_wait_ms / 1000.0,
     )
     metrics = IngestMetrics()
+    # Day 12: the query layer reads the Day 11 store. Tests may
+    # inject a pre-seeded store; production starts empty until
+    # the aggregation worker is wired to append emitted windows
+    # (not claimed yet — see docs/query-api.md).
+    ts_store = (
+        timeseries_store
+        if timeseries_store is not None
+        else TimeSeriesStore()
+    )
+    query_service = QueryService(ts_store)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -136,6 +157,8 @@ def create_app(
     app.state.event_log = log
     app.state.admission_gate = gate
     app.state.metrics = metrics
+    app.state.timeseries_store = ts_store
+    app.state.query_service = query_service
 
     # Outermost layer: correlation ids must exist before anything
     # can fail, and the access log must see the final status —
@@ -327,6 +350,18 @@ def create_app(
                 "batch_items_total": counters.batch_items_total,
                 "storage_errors_total":
                     counters.storage_errors_total,
+            },
+            # Query-store posture, out loud like the rest: the
+            # store is in-memory (Day 11) and starts empty, so
+            # points: 0 after a restart is expected, not data
+            # loss nobody mentioned. Counts only — series names
+            # are tenant data and /healthz is public.
+            "timeseries": {
+                "mode": "memory",
+                "durable": False,
+                "series": ts_store.stats().series,
+                "points": ts_store.stats().points,
+                "conflicts_total": ts_store.stats().conflicts,
             },
         }
 
@@ -581,6 +616,136 @@ def create_app(
             ],
             "next_offset": next_offset,
         }
+
+
+    def resolve_query_tenant(
+        tenant: Tenant | None, tenant_id: str | None
+    ) -> str:
+        """Whose series may this caller read?
+
+        With auth on, the API key decides and a ``tenant_id``
+        parameter naming anyone else is a 403 — the same rule as
+        writing as another tenant. In developer mode (no keys)
+        the parameter is required, because a query with no tenant
+        would be the cross-tenant read the store refuses to have.
+        """
+        if tenant is not None:
+            if tenant_id is not None and tenant_id != tenant.id:
+                raise HTTPException(
+                    403,
+                    "tenant_id does not match API key tenant",
+                )
+            return tenant.id
+        if not tenant_id:
+            raise HTTPException(
+                422,
+                "tenant_id is required in developer mode "
+                "(no API keys configured)",
+            )
+        return tenant_id
+
+    @app.get("/v1/metrics/series")
+    def metrics_series(
+        response: Response,
+        tenant_id: str | None = None,
+        tenant: Tenant | None = Depends(require_tenant),
+    ) -> dict:
+        """Series discovery for dashboards: what this tenant
+        actually has stored, with bounds. Unknown/empty tenants
+        get an empty list, never a 404 that probes existence."""
+        resolved = resolve_query_tenant(tenant, tenant_id)
+        spend_quota(tenant, response)
+        try:
+            series = query_service.list_series(resolved)
+        except InvalidQueryError as exc:
+            raise HTTPException(422, str(exc)) from None
+        return {
+            "tenant_id": resolved,
+            "series": [
+                {
+                    "source": s.source,
+                    "metric": s.metric,
+                    "points": s.points,
+                    "first_start_ms": s.first_start_ms,
+                    "last_end_ms": s.last_end_ms,
+                }
+                for s in series
+            ],
+        }
+
+    @app.get("/v1/metrics/query")
+    def metrics_query(
+        response: Response,
+        metric: str,
+        start_ms: int,
+        end_ms: int,
+        source: str | None = None,
+        step_ms: int | None = None,
+        tenant_id: str | None = None,
+        tenant: Tenant | None = Depends(require_tenant),
+    ) -> dict:
+        """Bounded range query over window aggregates.
+
+        Half-open ``[start_ms, end_ms)`` on window start; gaps
+        absent, never zero-filled. ``step_ms`` downsamples into
+        epoch-aligned buckets with count-weighted means. At most
+        ``max_points`` points return; ``truncated`` and
+        ``total_points`` say when the cap bit, so a short chart
+        never masquerades as ended data.
+        """
+        resolved = resolve_query_tenant(tenant, tenant_id)
+        spend_quota(tenant, response)
+        try:
+            result = query_service.query(
+                resolved, metric, start_ms, end_ms,
+                source=source, step_ms=step_ms,
+            )
+        except InvalidQueryError as exc:
+            raise HTTPException(422, str(exc)) from None
+        return {
+            "tenant_id": result.tenant_id,
+            "metric": result.metric,
+            "start_ms": result.start_ms,
+            "end_ms": result.end_ms,
+            "step_ms": result.step_ms,
+            "points": [
+                {
+                    "source": p.source,
+                    "start_ms": p.start_ms,
+                    "end_ms": p.end_ms,
+                    "windows": p.windows,
+                    "count": p.count,
+                    "total": p.total,
+                    "minimum": p.minimum,
+                    "maximum": p.maximum,
+                    "mean": p.mean,
+                }
+                for p in result.points
+            ],
+            "total_points": result.total_points,
+            "truncated": result.truncated,
+            "max_points": query_service.max_points,
+        }
+
+    @app.get("/dashboard", response_class=HTMLResponse)
+    def dashboard() -> HTMLResponse:
+        """The live dashboard page. Public HTML, private data:
+        the page itself holds nothing and every series/query
+        call it makes needs the operator's tenant key (or dev
+        mode). No external assets, so it works offline."""
+        return HTMLResponse(
+            DASHBOARD_HTML,
+            headers={
+                "Content-Security-Policy": (
+                    "default-src 'none'; style-src 'unsafe-inline'; "
+                    "script-src 'unsafe-inline'; connect-src 'self'; "
+                    "base-uri 'none'; frame-ancestors 'none'"
+                ),
+                "X-Content-Type-Options": "nosniff",
+                "Referrer-Policy": "no-referrer",
+                "Cache-Control": "no-store",
+            },
+        )
 
     return app
 
