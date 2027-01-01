@@ -21,6 +21,70 @@ before the first attempt, and reuse it on every retry — that is
 what makes retries safe. Limits: 500 events and 4 MiB of raw body
 by default (server-configured; see below).
 
+### Try an authenticated batch locally
+
+From the repository root, start a fresh ingest process with an in-memory log
+and a demo-only key. The demo tenant's bucket holds two tokens and refills
+at one token every four seconds.
+
+```bash
+cd services/ingest
+python -m pip install -r requirements.txt
+PULSEMESH_EVENT_LOG=memory \
+  PULSEMESH_API_KEYS='demo:local-demo-key-only:0.25:2' \
+  python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+Paste this block into a second terminal. Each request contains two events,
+so it uses the entire demo burst. The timestamps and idempotency keys are
+kept in the same payload for both requests.
+
+```bash
+batch='{
+  "events": [
+    {"tenant_id":"demo","device_id":"sensor-1","kind":"metric","name":"cpu.load",
+     "ts_ms":1766400000000,"value":0.42,"idempotency_key":"demo-cpu-1"},
+    {"tenant_id":"demo","device_id":"sensor-1","kind":"metric","name":"cpu.load",
+     "ts_ms":1766400001000,"value":0.48,"idempotency_key":"demo-cpu-2"}
+  ]
+}'
+
+send_batch() {
+  curl -sS -i "$@" \
+    -H 'X-API-Key: local-demo-key-only' \
+    -H 'Content-Type: application/json' \
+    --data "$batch" http://127.0.0.1:8000/v1/events/batch
+  printf '\n'
+}
+
+send_batch
+send_batch --retry 1 --retry-max-time 12
+```
+
+The first request returns HTTP 202. The summary shows two accepted events
+and the results include an offset for each item:
+
+```json
+{
+  "summary": {"received": 2, "accepted": 2, "duplicates": 0,
+              "rejected": 0, "errors": 0, "not_attempted": 0},
+  "results": [
+    {"index": 0, "status": "accepted", "offset": 0},
+    {"index": 1, "status": "accepted", "offset": 1}
+  ]
+}
+```
+
+The immediate second request returns HTTP 429 with a `Retry-After` header
+(about eight seconds) and `{"detail":"rate limit exceeded for tenant"}`.
+Curl waits for the indicated delay and retries once. The retry returns
+HTTP 202 with two `duplicate` results and the original offsets. Restart
+the in-memory process to repeat from an empty log.
+
+For a sender handling HTTP 429 or admission HTTP 503, honor `Retry-After`
+before resending with the same keys. Add jitter and bound the number of
+attempts so multiple senders do not retry in lockstep.
+
 ### Response: per-item results, not all-or-nothing
 
 ```json
