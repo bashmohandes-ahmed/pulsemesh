@@ -419,3 +419,48 @@ recombine exactly, downsampling needs no approximation and no
 mean-of-means error, and the chart can never disagree with the
 alert that fired on the same window. Choosing what to store was
 really choosing which questions stay answerable later.
+
+## Day 12 — 2027-01-01 · Query API + live dashboard
+
+- `app/query/` service layer over the Day 11 store: tenant-scoped
+  series discovery (source/metric, point counts, stored bounds;
+  unknown tenants get an empty list, not an existence-probing
+  404), half-open range queries with gaps absent, and
+  count-weighted downsampling — the Day 11 contract, now
+  reachable. Responses cap at 5,000 points and report
+  `truncated` + `total_points` when the cap bites; a chart that
+  quietly ends early looks like the data ended. Store gained
+  `series_summaries(tenant)` for discovery.
+- HTTP: `GET /v1/metrics/series` and `GET /v1/metrics/query`
+  behind the Day 2 auth contract — the API key picks the tenant,
+  a `tenant_id` parameter naming anyone else is 403, dev mode
+  requires naming the tenant explicitly, reads spend quota, bad
+  queries are 422. `/healthz` reports the timeseries posture
+  (memory, not durable, counts only — series names are tenant
+  data). Service version 0.6.0.
+- `GET /dashboard`: one self-contained page, no external assets,
+  warm dark palette. It holds no tenant data; the operator's key
+  stays in page memory and is sent only as `X-API-Key` to this
+  service. The chart draws the mean inside a min/max band and
+  breaks the line at gaps; truncation and empty states say so
+  on the page. Strict CSP served with it.
+- Honest limits: nothing feeds the store from ingest yet — the
+  aggregation worker is not wired, for the Days 8–11 durability
+  reason — so a fresh process returns an empty series list and
+  the dashboard says that plainly instead of drawing demo data.
+  In-memory single-process, resolution bounded by the
+  aggregation window, no alert/anomaly overlay yet.
+  docs/query-api.md + ADR-0011 record the contract; roadmap
+  Day 12 ticked; README status and a query section added.
+
+files: 147 in repo (140 at Day 11 + 7 new: app/query ×3,
+2 test files, docs/query-api.md, ADR-0011; same counting
+convention as previous days), 683 tests passing (21 new
+query/dashboard tests)
+
+Learned: a query API's hardest contract is what it refuses to
+imply. Truncation must be announced, absence must not become
+zero, an unknown tenant must not become a 404 oracle, and an
+empty dashboard must say "nothing feeds this yet" instead of
+charting demo data. The endpoints were the easy part; keeping
+every shortcut from turning into a quiet lie was the design.
