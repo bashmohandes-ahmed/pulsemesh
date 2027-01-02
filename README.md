@@ -225,3 +225,11 @@ uvicorn app.main:app --reload  # durable log at data/pulsemesh-events.log
 
 Ahmed Farag — Computer & Telecommunication Engineering, Mansoura National University.
 Portfolio: https://bashmohandes-ahmed.github.io/ · LinkedIn: https://www.linkedin.com/in/ahmed-f-208266329/
+
+## Contributing
+
+Issues and pull requests are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md)
+for setup and test commands. New here? Start with a
+[good first issue](https://github.com/bashmohandes-ahmed/pulsemesh/labels/good%20first%20issue):
+small, scoped tasks with acceptance criteria in the issue body. Please comment
+on the issue before starting so work is not duplicated.
