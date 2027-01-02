@@ -464,3 +464,36 @@ zero, an unknown tenant must not become a 404 oracle, and an
 empty dashboard must say "nothing feeds this yet" instead of
 charting demo data. The endpoints were the easy part; keeping
 every shortcut from turning into a quiet lie was the design.
+
+## Day 13 — 2027-01-02 · Ingest pipeline: the dashboard charts real data
+
+- `app/pipeline.py` wires the pieces Days 9-12 left unconnected:
+  every stored metric event folds into the keyed aggregator
+  (tenant, device as source, name as metric, deduped by
+  idempotency key; duplicates absorbed by the log never reach
+  it, batch items feed once each). Watermark = newest event
+  time minus allowed lateness (60s windows / 30s lateness by
+  default, env-configurable, range-validated); finalised
+  windows land in the Day 11 store, so the Day 12 query API
+  and dashboard chart ingested data instead of an honest empty
+  state. Late events are counted, never merged into history.
+- Startup replays the durable event log from offset 0,
+  rebuilding aggregator + store from acknowledged events — a
+  restart no longer means an empty dashboard. Dedupe in both
+  layers makes replay idempotent. `/healthz` gains a counts-only
+  `pipeline` section (watermark, fed/late/emitted/replayed).
+  Service version 0.7.0.
+- Honest limits: aggregator/store in-memory and single-process
+  (two replicas would double-aggregate), replay cost is
+  O(log size), exactly-once still not claimed — at-least-once
+  plus dedupe. docs/pipeline.md + ADR-0012 record the contract.
+- Tests: 5 new pipeline tests (finalisation timing, duplicate/
+  late/non-metric counting, replay rebuild + idempotent
+  re-replay, end-to-end ingest -> query API, batch feeding).
+  Full suite 688 passing (683 at Day 12).
+
+Learned: the empty dashboard was the honest state, but honesty
+is not the product. The interesting decision was where the
+lateness budget lives — in the watermark lag, not the
+aggregator — so finalisation has exactly one meaning: event
+time moved a full budget past the window end.

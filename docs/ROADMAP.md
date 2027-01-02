@@ -39,6 +39,11 @@ Week 3 · Storage & query
   self-contained dashboard charting mean in a min/max band with
   gaps kept as gaps; store still in-memory and not yet fed from
   ingest, so a fresh process honestly charts nothing)
+- Day 13: ingest pipeline ✅ (stored metric events feed the
+  aggregator, watermark = max event time − allowed lateness,
+  finalised windows land in the query store, startup replays
+  the durable log so the dashboard survives restarts;
+  in-memory/single-process, exactly-once not claimed)
 - Downsampling/retention hardening, auth + multi-tenancy hardening.
 
 Week 4 · Production engineering
