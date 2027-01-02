@@ -71,6 +71,8 @@ ENV_INGEST_QUEUE_WAIT_MS = "PULSEMESH_INGEST_QUEUE_WAIT_MS"
 ENV_LOG_LEVEL = "PULSEMESH_LOG_LEVEL"
 ENV_LOG_FORMAT = "PULSEMESH_LOG_FORMAT"
 ENV_SERVICE_NAME = "PULSEMESH_SERVICE_NAME"
+ENV_AGGREGATION_WINDOW_MS = "PULSEMESH_AGGREGATION_WINDOW_MS"
+ENV_ALLOWED_LATENESS_MS = "PULSEMESH_ALLOWED_LATENESS_MS"
 
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
 LOG_FORMATS = ("json", "text")
@@ -89,6 +91,8 @@ DEFAULT_BATCH_MAX_BYTES = 4 * 1024 * 1024
 DEFAULT_INGEST_MAX_INFLIGHT = 32
 DEFAULT_INGEST_MAX_QUEUE = 64
 DEFAULT_INGEST_QUEUE_WAIT_MS = 250
+DEFAULT_AGGREGATION_WINDOW_MS = 60_000
+DEFAULT_ALLOWED_LATENESS_MS = 30_000
 
 DEFAULT_EVENT_LOG_PATH = "data/pulsemesh-events.log"
 _MEMORY_VALUES = {"memory", "off", "none"}
@@ -131,6 +135,11 @@ class Settings:
     log_level: str = DEFAULT_LOG_LEVEL
     log_format: str = DEFAULT_LOG_FORMAT
     service_name: str = DEFAULT_SERVICE_NAME
+    # Day 13 pipeline: tumbling window size and the watermark lag
+    # (how far event time must move past a window end before it
+    # finalises into the query store).
+    aggregation_window_ms: int = DEFAULT_AGGREGATION_WINDOW_MS
+    allowed_lateness_ms: int = DEFAULT_ALLOWED_LATENESS_MS
 
     def __post_init__(self) -> None:
         # These two must agree: auth on with no keys would lock out
@@ -152,6 +161,14 @@ class Settings:
         _check_range("ingest_max_queue", self.ingest_max_queue, 0, 100_000)
         _check_range(
             "ingest_queue_wait_ms", self.ingest_queue_wait_ms, 0, 60_000
+        )
+        _check_range(
+            "aggregation_window_ms", self.aggregation_window_ms,
+            1_000, 86_400_000,
+        )
+        _check_range(
+            "allowed_lateness_ms", self.allowed_lateness_ms,
+            0, 86_400_000,
         )
         if self.log_level not in LOG_LEVELS:
             raise ValueError(
@@ -261,6 +278,10 @@ def _parse_limits(env: Mapping[str, str]) -> dict[str, int]:
          DEFAULT_INGEST_MAX_QUEUE, 0, 100_000),
         (ENV_INGEST_QUEUE_WAIT_MS, "ingest_queue_wait_ms",
          DEFAULT_INGEST_QUEUE_WAIT_MS, 0, 60_000),
+        (ENV_AGGREGATION_WINDOW_MS, "aggregation_window_ms",
+         DEFAULT_AGGREGATION_WINDOW_MS, 1_000, 86_400_000),
+        (ENV_ALLOWED_LATENESS_MS, "allowed_lateness_ms",
+         DEFAULT_ALLOWED_LATENESS_MS, 0, 86_400_000),
     )
     limits: dict[str, int] = {}
     for env_name, field, default, low, high in specs:
