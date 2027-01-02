@@ -29,9 +29,14 @@ strings, payloads or keys. See docs/observability.md.
 The query API and live dashboard landed on Day 12 (ADR-0011):
 tenant-scoped series discovery and bounded range/downsample
 queries over the Day 11 time-series store, plus a self-contained
-dashboard page that calls them with the operator's key. The
-store is still in-memory and not yet fed from ingest, so a fresh
-process honestly charts nothing. See docs/query-api.md.
+dashboard page that calls them with the operator's key.
+
+The pipeline landed on Day 13 (ADR-0012): every stored metric
+event is folded into the Day 9 aggregator, finalised windows land
+in the Day 11 store the dashboard reads, and startup replays the
+durable log so a restart rebuilds the store from acknowledged
+events. Aggregator/store state is still in-memory and
+exactly-once is still not claimed. See docs/pipeline.md.
 """
 from __future__ import annotations
 
@@ -61,6 +66,7 @@ from app.eventlog import (
     open_event_log,
 )
 from app.metrics import IngestMetrics
+from app.pipeline import Pipeline
 from app.observability import (
     RequestContextMiddleware,
     access_logger,
@@ -75,7 +81,7 @@ from app.security import ApiKeyStore
 from app.tenants import Tenant
 from app.timeseries import InvalidQueryError, TimeSeriesStore
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 
 
 class EventKind(str, Enum):
@@ -134,15 +140,22 @@ def create_app(
     )
     metrics = IngestMetrics()
     # Day 12: the query layer reads the Day 11 store. Tests may
-    # inject a pre-seeded store; production starts empty until
-    # the aggregation worker is wired to append emitted windows
-    # (not claimed yet — see docs/query-api.md).
+    # inject a pre-seeded store. Day 13: the pipeline feeds that
+    # store from ingest and replays the durable log at startup,
+    # so the dashboard charts acknowledged events, including
+    # after a restart (see docs/pipeline.md).
     ts_store = (
         timeseries_store
         if timeseries_store is not None
         else TimeSeriesStore()
     )
     query_service = QueryService(ts_store)
+    pipeline = Pipeline(
+        ts_store,
+        window_ms=settings.aggregation_window_ms,
+        allowed_lateness_ms=settings.allowed_lateness_ms,
+    )
+    pipeline.replay(log)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -159,6 +172,7 @@ def create_app(
     app.state.metrics = metrics
     app.state.timeseries_store = ts_store
     app.state.query_service = query_service
+    app.state.pipeline = pipeline
 
     # Outermost layer: correlation ids must exist before anything
     # can fail, and the access log must see the final status —
@@ -363,6 +377,19 @@ def create_app(
                 "points": ts_store.stats().points,
                 "conflicts_total": ts_store.stats().conflicts,
             },
+            # Pipeline posture (Day 13): counts only, like the
+            # store above — a stalled watermark or a rising late
+            # count is the operator signal, series names are not.
+            "pipeline": {
+                "window_ms": pipeline.stats().window_ms,
+                "allowed_lateness_ms":
+                    pipeline.stats().allowed_lateness_ms,
+                "watermark_ms": pipeline.stats().watermark_ms,
+                "fed_total": pipeline.stats().fed_total,
+                "late_total": pipeline.stats().late_total,
+                "emitted_total": pipeline.stats().emitted_total,
+                "replayed_total": pipeline.stats().replayed_total,
+            },
         }
 
     @app.post("/v1/events", status_code=202)
@@ -404,6 +431,8 @@ def create_app(
                 raise HTTPException(
                     503, "event log unavailable; retry"
                 ) from None
+        if not result.duplicate:
+            pipeline.feed(event.model_dump(mode="json"))
         metrics.record_accepted(duplicate=result.duplicate)
         return {
             "accepted": True,
@@ -459,9 +488,15 @@ def create_app(
             # validating them was requested and done.
             spend_quota(tenant, quota_response, cost=len(items))
             metrics.record_batch(len(items))
+            def append_and_feed(event_dict):
+                result = log.append(event_dict)
+                if not result.duplicate:
+                    pipeline.feed(event_dict)
+                return result
+
             outcome = BatchProcessor(
                 validate=lambda raw: validate_batch_item(raw, tenant),
-                append=log.append,
+                append=append_and_feed,
             ).process(items)
         for _ in range(outcome.accepted):
             metrics.record_accepted(duplicate=False)
